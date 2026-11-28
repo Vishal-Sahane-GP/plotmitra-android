@@ -31,6 +31,7 @@ yarn-error.*
 *.pem
 
 # local env files
+.env
 .env*.local
 
 # typescript
@@ -39,3 +40,23 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+android/
+ios/
+
+# editors
+.idea/
+.vscode/
+
+# Windows
+Thumbs.db
+Desktop.ini
+
+# build outputs (EAS / local)
+*.apk
+*.aab
+
+# logs
+*.log
+
+# Claude Code personal settings (shared .claude/settings.json is kept)
+.claude/settings.local.json
