@@ -58,5 +58,5 @@ Desktop.ini
 # logs
 *.log
 
-# Claude Code personal settings (shared .claude/settings.json is kept)
-.claude/settings.local.json
+# Claude Code settings (not part of the app)
+.claude/
