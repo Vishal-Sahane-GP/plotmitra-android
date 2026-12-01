@@ -7,6 +7,7 @@ import { clearRequestCache } from '@/lib/useCachedRequest';
 import { hydrateKv } from '@/lib/kv';
 import { clearSession, loadSession } from '@/lib/session';
 import { analytics } from '@/lib/analytics';
+import { clearConsentPending } from '@/lib/consentApi';
 
 type AuthState = {
   ready: boolean;          // startup checks finished
@@ -117,6 +118,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearBookmarkCache();
     clearRequestCache();
     clearSession();
+    // A Terms acceptance still waiting to be sent belonged to this login
+    clearConsentPending();
     await clearWelcomeSeen();
     setIsLoggedIn(false);
     setUser(null);

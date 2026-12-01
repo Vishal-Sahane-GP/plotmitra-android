@@ -28,6 +28,8 @@ import { PaymentModal } from '@/features/payment/PaymentModal';
 import { FeedbackModal, FeedbackPrompt } from '@/features/feedback/Feedback';
 import { MapGuide } from '@/features/guide/MapGuide';
 import { ReportStatusCard } from '@/features/plot/ReportStatusCard';
+import { TermsConsentCard } from '@/features/consent/TermsConsentCard';
+import { acceptConsent, flushConsent, getConsent } from '@/lib/consentApi';
 
 // Height of the "Gut …, Village · Get report" popup above the plot dot (card + tip + 12dp offset)
 const POPUP_ABOVE_DOT = 70;
@@ -235,6 +237,36 @@ export default function MapScreen() {
   // plotmitrafront layout: search bar top-3 left-3 right-14 inside the safe area
   const searchTop = insets.top + 12;
 
+  // Terms acceptance (server: /users/consent). Logged-in users who never accepted get a card that
+  // only Continue closes; new logins already accepted on the login screen.
+  const [consent, setConsent] = useState({ open: false, marketing: false });
+  const userMobile = isLoggedIn ? user?.mobile : undefined;
+  useEffect(() => {
+    if (!userMobile) return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    (async () => {
+      // An acceptance from login / an earlier Continue that couldn't be sent goes now;
+      // while it still can't be sent, don't ask again
+      if (!(await flushConsent(userMobile))) return;
+      try {
+        const c = await getConsent();
+        if (!alive || c.accepted) return;
+        // A moment after the map is ready (behind the splash if that is still up)
+        timer = setTimeout(() => { if (alive) setConsent({ open: true, marketing: !!c.marketing_opt_in }); }, 1000);
+      } catch {
+        // Server unreachable: ask on the next app open rather than block someone offline
+      }
+    })();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [userMobile]);
+
+  const acceptTerms = async (marketing: boolean) => {
+    // Sent now, or kept on the phone and sent on the next app open; the card closes either way
+    if (userMobile) await acceptConsent(userMobile, marketing);
+    setConsent((c) => ({ ...c, open: false }));
+  };
+
   return (
     <View style={s.root} onLayout={(e) => setScreenH(e.nativeEvent.layout.height)}>
       {/* Everything the map guide blurs behind its card (Android blurs only inside a BlurTargetView) */}
@@ -286,6 +318,8 @@ export default function MapScreen() {
       <MapGuide visible={guide} onClose={() => setGuide(false)} blurTarget={blurTarget} />
       <PaymentModal visible={payment} onClose={() => setPayment(false)} />
       <FeedbackModal />
+      {/* Topmost: one-time Terms acceptance for already-logged-in users */}
+      <TermsConsentCard visible={consent.open} initialMarketing={consent.marketing} onAccept={acceptTerms} />
     </View>
   );
 }

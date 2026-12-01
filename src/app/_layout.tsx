@@ -34,6 +34,13 @@ function RootStack() {
             name="login"
             options={{ presentation: 'transparentModal', animation: 'fade', contentStyle: { backgroundColor: 'transparent' } }}
           />
+          {/* Account page → Delete account: same see-through card as the login */}
+          <Stack.Screen
+            name="delete-account"
+            options={{ presentation: 'transparentModal', animation: 'fade', contentStyle: { backgroundColor: 'transparent' } }}
+          />
+          {/* Terms & Conditions / Privacy Policy (from login checkboxes and the Account page) */}
+          <Stack.Screen name="legal" options={{ animation: 'slide_from_right' }} />
         </Stack>
       )}
       {!splashDone && <AppSplash ready={ready} onShown={hideNative} onDone={finish} />}

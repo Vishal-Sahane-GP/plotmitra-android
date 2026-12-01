@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -17,24 +18,34 @@ import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/auth/AuthContext';
 import { OtpInput, type OtpInputHandle } from '@/components/OtpInput';
+import { useBackClose } from '@/components/ui';
+import { ConsentForm } from '@/features/consent/TermsConsentCard';
 import { ApiError, authApi } from '@/lib/api';
 import { BRAND_BLUE, OTP_LENGTH, OTP_RESEND_SECONDS } from '@/lib/config';
+import { acceptConsent, getConsent } from '@/lib/consentApi';
 import { fonts } from '@/lib/fonts';
+import { saveTokens } from '@/lib/storage';
 
 const msg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
+
+type Tokens = { access: string; refresh: string };
 
 export default function Login() {
   const insets = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const { completeLogin } = useAuth();
 
-  const [step, setStep] = useState<'mobile' | 'otp'>('mobile');
+  // mobile → otp → terms (only when the server says this user hasn't accepted yet) → map
+  const [step, setStep] = useState<'mobile' | 'otp' | 'terms'>('mobile');
   const [mobile, setMobile] = useState('');
   const [otp, setOtp] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [timer, setTimer] = useState(0);
   const [focused, setFocused] = useState(false);
+  // Verified login waiting for the Terms step, and the user's earlier offers choice from the server
+  const [pendingLogin, setPendingLogin] = useState<Tokens | null>(null);
+  const [marketing, setMarketing] = useState(false);
 
   const mobileRef = useRef<TextInputInstance>(null);
   const otpRef = useRef<OtpInputHandle>(null);
@@ -49,11 +60,15 @@ export default function Login() {
 
   // Open the keyboard after the fade-in so the animation doesn't stutter
   useEffect(() => {
+    if (step === 'terms') return;
     const t = setTimeout(() => step === 'mobile' ? mobileRef.current?.focus() : otpRef.current?.focus(), 350);
     return () => clearTimeout(t);
   }, [step]);
 
   const close = () => (router.canGoBack() ? router.back() : router.replace('/map'));
+
+  // Terms step cannot be skipped: Android back does nothing there
+  useBackClose(step === 'terms', () => {});
 
   const sendOtp = async () => {
     if (!/^[6-9]\d{9}$/.test(mobile)) {
@@ -94,8 +109,20 @@ export default function Login() {
     setError(''); setLoading(true);
     try {
       const data = await authApi.verifyOtp(mobile, code);
-      await completeLogin(mobile, data.access_token, data.refresh_token);
-      close();
+      const tokens = { access: data.access_token, refresh: data.refresh_token };
+      // Store the token first: /users/consent needs it. The app switches to logged-in only after
+      // the Terms step; if the app is closed there, the map's consent card asks at the next open.
+      await saveTokens(tokens.access, tokens.refresh);
+      let consent: { accepted: boolean; marketing_opt_in: boolean } | null = null;
+      try { consent = await getConsent(); } catch { /* unreachable: show the Terms step to be safe */ }
+      if (consent?.accepted) {
+        await finishLogin(tokens);
+        return;
+      }
+      Keyboard.dismiss();
+      setMarketing(!!consent?.marketing_opt_in);
+      setPendingLogin(tokens);
+      setStep('terms');
     } catch (e) {
       setError(msg(e, 'Invalid OTP. Please try again.'));
       setOtp('');
@@ -108,6 +135,18 @@ export default function Login() {
 
   const back = () => {
     setStep('mobile'); setOtp(''); setError(''); setTimer(0);
+  };
+
+  const finishLogin = async (tokens: Tokens) => {
+    await completeLogin(mobile, tokens.access, tokens.refresh);
+    close();
+  };
+
+  /** Terms step → Continue: sent to the server (or kept on the phone and sent at the next app open), then the map */
+  const acceptTerms = async (offers: boolean) => {
+    if (!pendingLogin) return;
+    await acceptConsent(mobile, offers);
+    await finishLogin(pendingLogin);
   };
 
   return (
@@ -151,7 +190,7 @@ export default function Login() {
 
               <PrimaryButton label="Get OTP" loading={loading} onPress={sendOtp} />
             </View>
-          ) : (
+          ) : step === 'otp' ? (
             <View style={styles.section}>
               <View style={styles.header}>
                 <Pressable onPress={back} hitSlop={10} style={styles.backBtn} accessibilityLabel="Change number">
@@ -181,6 +220,11 @@ export default function Login() {
                   </Pressable>
                 </View>
               )}
+            </View>
+          ) : (
+            // After a correct OTP, before the map: same form as the map's consent card, no way back
+            <View style={styles.section}>
+              <ConsentForm initialMarketing={marketing} onAccept={acceptTerms} />
             </View>
           )}
         </View>

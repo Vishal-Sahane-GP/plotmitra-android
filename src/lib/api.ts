@@ -110,6 +110,8 @@ export const authApi = {
   verifyOtp: (mobile: string, otp: string) =>
     api<TokenResponse>('/auth/verify-otp', { body: { mobile, otp }, auth: false }),
   me: () => api<UserProfile>('/auth/me'),
+  /** Deletes the logged-in user's account; `otp` comes from send-otp to their own number */
+  deleteAccount: (otp: string) => api<unknown>('/auth/account', { method: 'DELETE', body: { otp } }),
 };
 
 export type UserProfile = {

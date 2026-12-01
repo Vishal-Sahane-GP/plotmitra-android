@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
 import { ChevronLeft, ChevronRight, User } from 'lucide-react-native';
 import { C, usePresence, useBackClose, useToast } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
@@ -74,7 +75,10 @@ export function AccountPage({ visible, onClose, onOpenSaved, savedOpen }: {
             <Row label="Downloaded reports" onPress={() => toast.show('Coming soon')} />
             <Row label="Language" value="English" onPress={() => toast.show('Coming soon')} />
             <Row label="Help & feedback" onPress={() => openFeedback({ source: 'profile' })} />
+            <Row label="Terms & Conditions" onPress={() => router.push('/legal?doc=terms')} />
+            <Row label="Privacy Policy" onPress={() => router.push('/legal?doc=privacy')} />
             <Row label="Log out" danger onPress={async () => { await logout(); onClose(); }} />
+            <Row label="Delete account" danger onPress={() => router.push('/delete-account')} />
           </View>
         </View>
         <Text style={s.foot}>PlotMitra · Sky is the Limit</Text>
