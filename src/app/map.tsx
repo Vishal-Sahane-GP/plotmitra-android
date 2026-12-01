@@ -1,50 +1,54 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
+import { BlurTargetView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/auth/AuthContext';
 import { events } from '@/lib/events';
 import { fonts } from '@/lib/fonts';
+import { saveUserLocation } from '@/lib/userLocation';
+import { takeRestoredSheets, updateSession } from '@/lib/session';
 import type { Bookmark } from '@/lib/bookmarks';
 import { PlotMap } from '@/map/PlotMap';
 import { useMapState, type Tool } from '@/map/MapContext';
 import { PlacesSearch } from '@/features/search/PlacesSearch';
 import { MapControls } from '@/features/map/MapControls';
 import { NavBar, NAV_H, type NavTab } from '@/features/map/NavBar';
-import { DpLayersSheet } from '@/features/map/DpLayersSheet';
 import { MeasureTool } from '@/features/tools/MeasureTool';
 import { SlopeTool } from '@/features/tools/SlopeTool';
 import { SatelliteTool } from '@/features/tools/SatelliteTool';
 import { CompareSlider } from '@/features/tools/CompareSlider';
 import { Legend } from '@/features/tools/Legend';
 import { DownloadPanel } from '@/features/download/DownloadPanel';
-import { PlotPeekCard } from '@/features/plot/PlotPeekCard';
-import { PlotInsightsPage } from '@/features/plot/PlotInsightsPage';
-import { ExportPlotSheet } from '@/features/plot/ExportPlotSheet';
 import { LandInsightsSheet } from '@/features/insights/LandInsightsSheet';
+import { ClassicBookmarksSheet, ClassicDpSheet } from '@/features/classic/ClassicSheets';
 import { AccountPage } from '@/features/account/AccountPage';
-import { SavedPlotsPage } from '@/features/account/SavedPlotsPage';
 import { ChatSheet } from '@/features/chat/ChatSheet';
 import { PaymentModal } from '@/features/payment/PaymentModal';
 import { FeedbackModal, FeedbackPrompt } from '@/features/feedback/Feedback';
 import { MapGuide } from '@/features/guide/MapGuide';
+import { ReportStatusCard } from '@/features/plot/ReportStatusCard';
+
+// Height of the "Gut …, Village · Get report" popup above the plot dot (card + tip + 12dp offset)
+const POPUP_ABOVE_DOT = 70;
 
 export default function MapScreen() {
   const insets = useSafeAreaInsets();
-  const { isLoggedIn, showWelcome } = useAuth();
+  const { isLoggedIn, showWelcome, user } = useAuth();
   const m = useMapState();
   const navH = NAV_H + insets.bottom;
 
-  const [guide, setGuide] = useState(true);
-  const [dpSheet, setDpSheet] = useState(false);
-  const [account, setAccount] = useState(false);
-  const [saved, setSaved] = useState(false);
+  // "Zoom in to explore" guide only for logged-out users; logged in → straight to the map
+  const [guide, setGuide] = useState(() => !isLoggedIn);
+  const blurTarget = useRef<ComponentRef<typeof View> | null>(null);
+  // Sheets that were open when the user left (< 30 min ago, logged in) come back; see lib/session
+  const [initialSheets] = useState(() => (isLoggedIn ? takeRestoredSheets() : null));
+  const [dpSheet, setDpSheet] = useState(!!initialSheets?.dpSheet);
+  const [account, setAccount] = useState(!!initialSheets?.account);
+  const [saved, setSaved] = useState(!!initialSheets?.saved);
   const [chat, setChat] = useState(false);
-  const [pdf, setPdf] = useState(false);
-  const [peek, setPeek] = useState(false);
-  const [insights, setInsights] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
-  const [legend, setLegend] = useState(false);
+  const [pdf, setPdf] = useState(!!initialSheets?.pdf);
+  const [legend, setLegend] = useState(!!initialSheets?.legend);
   const [payment, setPayment] = useState(false);
   const [showUser, setShowUser] = useState(false);
 
@@ -57,10 +61,33 @@ export default function MapScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showWelcome]);
 
+  // Remember which sheets are open, so they come back if Android kills the app in the background
+  useEffect(() => {
+    if (isLoggedIn) updateSession({ sheets: { pdf, dpSheet, account, saved, legend } });
+  }, [isLoggedIn, pdf, dpSheet, account, saved, legend]);
+
   // ── Global requests from any panel ───────────────────────────────────────
   const openLogin = useCallback(() => router.push('/login'), []);
   useEffect(() => events.openLogin.on(openLogin), [openLogin]);
   useEffect(() => events.openPayment.on(() => (isLoggedIn ? setPayment(true) : openLogin())), [isLoggedIn, openLogin]);
+
+  // Pro users start with the restriction overlays switched on (plotmitrafront dp.jsx, after /auth/me)
+  const isProUser = user?.plan_name === 'Pro';
+  useEffect(() => {
+    if (!isProUser) return;
+    (['redlineBlueline', 'congestedArea', 'hillStation', 'todZones', 'riverMh', 'waterbody'] as const).forEach((k) => m.setLayer(k, true));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isProUser]);
+
+  // Save the user's location once per app open / login (web: LocationPrompt.jsx).
+  // Waits for the map guide to close, so the permission dialog doesn't pop up over it.
+  const locationSaved = useRef(false);
+  useEffect(() => {
+    if (!isLoggedIn) { locationSaved.current = false; return; }
+    if (guide || locationSaved.current) return;
+    locationSaved.current = true;
+    saveUserLocation();
+  }, [isLoggedIn, guide]);
 
   // Zooming into plot level while logged out asks for login (once per crossing)
   const askedAtZoom = useRef(false);
@@ -79,23 +106,45 @@ export default function MapScreen() {
     setLegend(false);
   }, [m]);
 
-  // A tapped plot shows the peek card (unless chat / insights / Land Insights is already following plots)
+  // A tapped plot opens the Land Insights sheet straight away, as in the Play Store app
+  // (plotmitrafront version1 MobileInterface.jsx). Chat open → it keeps following the plot instead.
   useEffect(() => {
     if (m.selectedParcel) {
-      if (chat || insights || pdf) return;
-      setPeek(true);
-    } else {
-      setPeek(false); setInsights(false); setExportOpen(false);
+      if (chat) return;
+      setDpSheet(false); setLegend(false);
+      setPdf(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [m.selectedParcel]);
 
-  // Any other panel or tool hides the peek card, Insights page and Export sheet
+  // A plot tapped low on the screen would sit under the Land Insights sheet: once the sheet has its
+  // height, the map slides so the dot and its "Get report" popup sit in the clear area above it.
+  // Only right after the tap (the sheet grows as its data loads), so it never fights the user's own panning.
+  const [insightsH, setInsightsH] = useState(0);
+  const [screenH, setScreenH] = useState(0);
+  const pickedAt = useRef(0);
+  useEffect(() => { pickedAt.current = Date.now(); }, [m.selectedParcel]);
   useEffect(() => {
-    if (dpSheet || account || pdf || chat || saved || m.tool !== 'none' || legend) {
-      setPeek(false); setInsights(false); setExportOpen(false);
-    }
-  }, [dpSheet, account, pdf, chat, saved, m.tool, legend]);
+    const p = m.selectedParcel;
+    if (!pdf || !p || !insightsH || !screenH || Date.now() - pickedAt.current > 3000) return;
+    let stale = false;
+    (async () => {
+      const pt = await m.project([p.coordinates.lng, p.coordinates.lat]);
+      if (!pt || stale) return;
+      const top = insets.top + 12 + 56 + POPUP_ABOVE_DOT; // popup must clear the search bar
+      const bottom = screenH - insightsH - 16;
+      if (bottom <= top || (pt[1] >= top && pt[1] <= bottom)) return;
+      const target = (top + bottom) / 2;
+      const center = await m.mapRef.current?.unproject([pt[0], pt[1] - target + screenH / 2]).catch(() => null);
+      if (!center || stale) return;
+      m.cameraRef.current?.easeTo({ center: [center[0], center[1]], duration: 450 });
+    })();
+    return () => { stale = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [m.selectedParcel, pdf, insightsH, screenH]);
+
+  // "Get report" on the plot popup: the download runs, Land Insights closes (the plot stays selected)
+  const onReport = useCallback(() => setPdf(false), []);
 
   // Sheets over the map stop plot taps (the Land Insights sheet allows them once a plot is selected)
   // (Tools that take taps — measure, slope, draw, download-from-map — claim them via claimPress first.)
@@ -104,6 +153,11 @@ export default function MapScreen() {
   }, [dpSheet, account, pdf, m.selectedParcel, m.tool, m.blockParcelTap]);
 
   const downloadOpen = m.tool === 'download';
+
+  // Any sheet opening closes the keyboard, so it never sits under or beside a sheet
+  useEffect(() => {
+    if (pdf || dpSheet || account || saved || legend || downloadOpen) Keyboard.dismiss();
+  }, [pdf, dpSheet, account, saved, legend, downloadOpen]);
 
   const toggleTool = (t: Tool) => {
     if (m.tool === t) { m.setTool('none'); return; }
@@ -121,15 +175,21 @@ export default function MapScreen() {
     } else if (tab === 'download') {
       setPdf(false); setDpSheet(false);
       toggleTool('download');
-    } else if (tab === 'satellite') {
-      if (downloadOpen) return;
-      setPdf(false); setDpSheet(false);
-      toggleTool('satellite');
+    } else if (tab === 'slope') {
+      // Same as the old Elevation profile map button
+      toggleTool('slope');
     } else if (tab === 'pdf') {
       if (downloadOpen) return;
       setDpSheet(false); closeAll();
       setPdf(true);
     }
+  };
+
+  // Same as the old Satellite nav tab (the button now sits with the map buttons)
+  const openSatellite = () => {
+    if (downloadOpen) return;
+    setPdf(false); setDpSheet(false);
+    toggleTool('satellite');
   };
 
   const onPremium = () => {
@@ -153,6 +213,13 @@ export default function MapScreen() {
     setAccount(true);
   };
 
+  /** Bookmark button on the map (web version1: My Bookmarks sheet) → Saved plots page */
+  const openBookmarks = () => {
+    setPdf(false); setChat(false); setDpSheet(false); setAccount(false);
+    closeAll();
+    setSaved(true);
+  };
+
   const selectBookmark = (b: Bookmark) => {
     if (b.lng == null || b.lat == null) return;
     m.flyTo([b.lng, b.lat], b.zoom || 16, 1500);
@@ -164,52 +231,59 @@ export default function MapScreen() {
     setSaved(false); setAccount(false);
   };
 
-  const activeTab: NavTab | null = pdf ? 'pdf' : dpSheet ? 'rasters' : downloadOpen ? 'download' : m.tool === 'satellite' ? 'satellite' : null;
-  const searchTop = insets.top + 10;
+  const activeTab: NavTab | null = pdf ? 'pdf' : dpSheet ? 'rasters' : downloadOpen ? 'download' : m.tool === 'slope' ? 'slope' : null;
+  // plotmitrafront layout: search bar top-3 left-3 right-14 inside the safe area
+  const searchTop = insets.top + 12;
 
   return (
-    <View style={s.root}>
-      <PlotMap showUserLocation={showUser} />
+    <View style={s.root} onLayout={(e) => setScreenH(e.nativeEvent.layout.height)}>
+      {/* Everything the map guide blurs behind its card (Android blurs only inside a BlurTargetView) */}
+      <BlurTargetView ref={blurTarget} style={StyleSheet.absoluteFill}>
+      {/* Plain View inside: BlurTargetView clips its children to their own boxes on Android, which cut
+          off anything drawn outside them (the Premium button rising above the nav bar). A normal
+          React Native View lets them draw outside, as before the blur was added. */}
+      <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+      <PlotMap showUserLocation={showUser} onReport={onReport} />
+      {/* The web app's page starts below the status bar, which sits on a white strip */}
+      <View pointerEvents="none" style={[s.statusStrip, { height: insets.top }]} />
       <CompareSlider top={searchTop + 56} bottom={navH} />
 
       <View style={[s.search, { top: searchTop }]}>
         <PlacesSearch onMenu={toggleAccount} onSelect={(p) => { setDpSheet(false); m.goToPlace(p); }} />
       </View>
 
-      <MapControls top={searchTop + 58} bottom={navH + 90} onChat={openChat} onToolToggle={toggleTool} onLocated={() => setShowUser(true)} />
+      <MapControls top={insets.top} bottom={insets.bottom} onChat={openChat} onToolToggle={toggleTool} onSatellite={openSatellite}
+        onLocated={() => setShowUser(true)} onBookmarks={openBookmarks} />
 
       {!guide && (
         <Pressable onPress={() => { if (!downloadOpen) { const next = !legend; closeAll(); setLegend(next); } }}
-          style={[s.legendBtn, { bottom: navH + 10 }]}>
+          style={({ pressed }) => [s.legendBtn, { bottom: insets.bottom + 64 }, pressed && { transform: [{ scale: 0.95 }] }]}>
           <Text style={s.legendText}>Legend</Text>
         </Pressable>
       )}
 
-      <Legend visible={legend} onClose={() => setLegend(false)} bottom={navH + 56} />
-      <SatelliteTool bottom={navH} />
-      <MeasureTool bottom={navH} />
-      <SlopeTool bottom={navH} />
-      <DownloadPanel bottom={navH} />
+      <Legend visible={legend} onClose={() => setLegend(false)} bottom={insets.bottom + 99} />
+      <SatelliteTool />
+      <MeasureTool />
+      <SlopeTool />
+      <DownloadPanel />
 
-      <PlotPeekCard visible={peek} parcel={m.selectedParcel} bottom={navH}
-        onViewInsights={() => { setPeek(false); setInsights(true); }}
-        onExport={() => setExportOpen(true)}
-        onClose={() => { setPeek(false); m.setSelectedParcel(null); }} />
-      <PlotInsightsPage visible={insights} parcel={m.selectedParcel} bottom={navH}
-        onBack={() => { setInsights(false); setPeek(true); }}
-        onExport={() => setExportOpen(true)} />
-      <ExportPlotSheet visible={exportOpen} parcel={m.selectedParcel} bottom={navH} onClose={() => setExportOpen(false)} />
-      <LandInsightsSheet visible={pdf} bottom={navH} onClose={() => { setPdf(false); m.setSelectedParcel(null); }} />
+      <LandInsightsSheet visible={pdf} onClose={() => { setPdf(false); m.setSelectedParcel(null); }} onHeight={setInsightsH} />
 
       {!guide && <NavBar active={activeTab} onTab={onTab} onPremium={onPremium} bottomInset={insets.bottom} />}
 
-      <DpLayersSheet visible={dpSheet} onClose={() => setDpSheet(false)} />
+      <ClassicDpSheet visible={dpSheet} onClose={() => setDpSheet(false)} />
       <ChatSheet visible={chat} parcel={m.selectedParcel} onClose={() => { setChat(false); m.setSelectedParcel(null); }} />
+      {/* ☰ → Account page (with My Properties); Saved plots / bookmark button → "My Bookmarks" sheet */}
       <AccountPage visible={account} savedOpen={saved} onClose={() => setAccount(false)} onOpenSaved={() => setSaved(true)} />
-      <SavedPlotsPage visible={saved} onBack={() => setSaved(false)} onSelect={selectBookmark} />
+      <ClassicBookmarksSheet visible={saved} onClose={() => setSaved(false)} onSelect={selectBookmark} />
+      </View>
+      </BlurTargetView>
 
-      <FeedbackPrompt bottom={navH} />
-      <MapGuide visible={guide} onClose={() => setGuide(false)} />
+      {/* "Get report" progress / saved / failed, just above the nav bar */}
+      <ReportStatusCard bottom={navH + 10} />
+      <FeedbackPrompt />
+      <MapGuide visible={guide} onClose={() => setGuide(false)} blurTarget={blurTarget} />
       <PaymentModal visible={payment} onClose={() => setPayment(false)} />
       <FeedbackModal />
     </View>
@@ -218,10 +292,12 @@ export default function MapScreen() {
 
 const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#eef5fd' },
-  search: { position: 'absolute', left: 12, right: 12, zIndex: 45 },
+  statusStrip: { position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: '#fff', zIndex: 46, elevation: 1 },
+  search: { position: 'absolute', left: 12, right: 56, zIndex: 45 },
   legendBtn: {
     position: 'absolute', left: 8, zIndex: 40, backgroundColor: '#fff', paddingHorizontal: 12, paddingVertical: 6,
     borderRadius: 12, borderWidth: 1, borderColor: '#e5e7eb', elevation: 6,
+    shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 8, shadowOffset: { width: 0, height: 4 },
   },
   legendText: { fontSize: 12, fontFamily: fonts.semibold, color: '#374151' },
 });

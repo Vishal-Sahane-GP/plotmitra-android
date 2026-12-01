@@ -11,7 +11,6 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { Lock, X } from 'lucide-react-native';
 import { BRAND_BLUE, TEXT_DARK, TEXT_MUTED } from '@/lib/config';
 import { fonts } from '@/lib/fonts';
 
@@ -58,6 +57,8 @@ export function useBackClose(active: boolean, onClose: () => void) {
 }
 
 type SheetProps = {
+  /** Android draws higher-elevation siblings on top regardless of zIndex; set above the nav bar (18) to cover it */
+  elevation?: number;
   visible: boolean;
   onClose: () => void;
   children: ReactNode;
@@ -68,23 +69,26 @@ type SheetProps = {
   dismissOnBackdrop?: boolean;
   style?: StyleProp<ViewStyle>;
   zIndex?: number;
+  /** Called with the sheet's laid-out height (it changes as the content grows) */
+  onHeight?: (h: number) => void;
 };
 
 /** Bottom sheet with slide-up animation and optional dimmed backdrop */
 export function Sheet({ visible, onClose, children, bottom = 0, maxHeight = '82%', height, backdrop = true,
-  dismissOnBackdrop = true, style, zIndex = 60 }: SheetProps) {
+  dismissOnBackdrop = true, style, zIndex = 60, elevation, onHeight }: SheetProps) {
   const { mounted, anim } = usePresence(visible);
   useBackClose(visible, onClose);
   if (!mounted) return null;
   const translateY = anim.interpolate({ inputRange: [0, 1], outputRange: [60, 0] });
   return (
-    <View style={[StyleSheet.absoluteFill, { zIndex }]} pointerEvents="box-none">
+    <View style={[StyleSheet.absoluteFill, { zIndex, ...(elevation ? { elevation } : {}) }]} pointerEvents="box-none">
       {backdrop && (
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0,0,0,0.35)', opacity: anim }]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={dismissOnBackdrop ? onClose : undefined} />
         </Animated.View>
       )}
       <Animated.View
+        onLayout={onHeight ? (e) => onHeight(e.nativeEvent.layout.height) : undefined}
         style={[styles.sheet, { bottom, maxHeight, ...(height ? { height } : {}), opacity: anim, transform: [{ translateY }] }, style]}
       >
         {children}
@@ -95,39 +99,6 @@ export function Sheet({ visible, onClose, children, bottom = 0, maxHeight = '82%
 
 export function Handle() {
   return <View style={styles.handleWrap}><View style={styles.handle} /></View>;
-}
-
-export function SheetHeader({ title, onClose, right }: { title: string; onClose: () => void; right?: ReactNode }) {
-  return (
-    <View style={styles.sheetHeader}>
-      <Text style={styles.sheetTitle}>{title}</Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-        {right}
-        <CloseButton onPress={onClose} />
-      </View>
-    </View>
-  );
-}
-
-export function CloseButton({ onPress, size = 36 }: { onPress: () => void; size?: number }) {
-  return (
-    <Pressable onPress={onPress} hitSlop={8} accessibilityLabel="Close"
-      style={[styles.round, { width: size, height: size, borderRadius: size / 2 }]}>
-      <X size={16} color={C.muted} strokeWidth={2.2} />
-    </Pressable>
-  );
-}
-
-export function RoundButton({ onPress, children, active, size = 42, style, label }: {
-  onPress: () => void; children: ReactNode; active?: boolean; size?: number; style?: StyleProp<ViewStyle>; label?: string;
-}) {
-  return (
-    <Pressable onPress={onPress} accessibilityLabel={label}
-      style={({ pressed }) => [styles.fab, { width: size, height: size, borderRadius: size / 2 },
-        active && { backgroundColor: C.purple }, pressed && { transform: [{ scale: 0.92 }] }, style]}>
-      {children}
-    </Pressable>
-  );
 }
 
 export function Button({ label, onPress, loading, disabled, variant = 'primary', style, icon, color }: {
@@ -153,47 +124,6 @@ export function Button({ label, onPress, loading, disabled, variant = 'primary',
   );
 }
 
-export function Switch({ value, onChange, label }: { value: boolean; onChange: (v: boolean) => void; label?: string }) {
-  const anim = useRef(new Animated.Value(value ? 1 : 0)).current;
-  useEffect(() => {
-    Animated.timing(anim, { toValue: value ? 1 : 0, duration: 180, useNativeDriver: false }).start();
-  }, [value, anim]);
-  return (
-    <Pressable onPress={() => onChange(!value)} accessibilityRole="switch" accessibilityState={{ checked: value }}
-      accessibilityLabel={label} hitSlop={8}>
-      <Animated.View style={[styles.switch, { backgroundColor: anim.interpolate({ inputRange: [0, 1], outputRange: ['#d9dde3', C.blue] }) }]}>
-        <Animated.View style={[styles.knob, { transform: [{ translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [0, 16] }) }] }]} />
-      </Animated.View>
-    </Pressable>
-  );
-}
-
-export function StateText({ children }: { children: ReactNode }) {
-  return <Text style={styles.stateText}>{children}</Text>;
-}
-
-/** "Locked" card shown when the backend refuses a feature on the current plan */
-export function LockCard({ title, text, onUpgrade, button = 'See plans' }: {
-  title: string; text?: string; onUpgrade?: () => void; button?: string;
-}) {
-  return (
-    <View style={styles.lockCard}>
-      <View style={styles.lockIcon}><Lock size={20} color={C.red} strokeWidth={2.2} /></View>
-      <Text style={styles.lockTitle}>{title}</Text>
-      {!!text && <Text style={styles.lockText}>{text}</Text>}
-      {onUpgrade && <Button label={button} onPress={onUpgrade} style={{ marginTop: 4, paddingHorizontal: 20, height: 44 }} />}
-    </View>
-  );
-}
-
-export function Card({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
-  return <View style={[styles.card, style]}>{children}</View>;
-}
-
-export function SectionLabel({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
-  return <Text style={[styles.sectionLabel, style as any]}>{children}</Text>;
-}
-
 /** Small centered toast at the bottom */
 export function useToast() {
   const [msg, setMsg] = useState<string | null>(null);
@@ -217,27 +147,8 @@ export const styles = StyleSheet.create({
   },
   handleWrap: { alignItems: 'center', paddingTop: 10, paddingBottom: 6 },
   handle: { width: 38, height: 4, borderRadius: 2, backgroundColor: '#d5d9e0' },
-  sheetHeader: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
-    paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: C.border,
-  },
-  sheetTitle: { fontSize: 16, fontFamily: fonts.extrabold, color: C.dark },
-  round: { backgroundColor: C.chip, alignItems: 'center', justifyContent: 'center' },
-  fab: { backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', elevation: 6 },
   btn: { height: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
   btnText: { fontSize: 14, fontFamily: fonts.bold },
-  switch: { width: 36, height: 20, borderRadius: 10, padding: 2 },
-  knob: { width: 16, height: 16, borderRadius: 8, backgroundColor: '#fff', elevation: 2 },
-  stateText: { paddingVertical: 32, textAlign: 'center', fontSize: 13, fontFamily: fonts.regular, color: C.faint },
-  lockCard: {
-    backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 16,
-    alignItems: 'center', gap: 8, paddingVertical: 22, paddingHorizontal: 18,
-  },
-  lockIcon: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#fdecec', alignItems: 'center', justifyContent: 'center' },
-  lockTitle: { fontSize: 16, fontFamily: fonts.bold, color: C.dark, textAlign: 'center' },
-  lockText: { fontSize: 13, lineHeight: 19, fontFamily: fonts.regular, color: C.muted, textAlign: 'center' },
-  card: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 14, padding: 12 },
-  sectionLabel: { fontSize: 11, fontFamily: fonts.bold, letterSpacing: 0.9, textTransform: 'uppercase', color: C.faint },
   toastWrap: { position: 'absolute', bottom: 90, left: 0, right: 0, alignItems: 'center', zIndex: 200 },
   toast: {
     backgroundColor: C.dark, color: '#fff', fontSize: 13, fontFamily: fonts.semibold,

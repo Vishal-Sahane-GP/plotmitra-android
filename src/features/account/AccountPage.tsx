@@ -8,6 +8,7 @@ import { events, openFeedback } from '@/lib/events';
 import { prefetchBookmarks, subscribeBookmarks } from '@/lib/bookmarks';
 import { isPlanActive } from '@/lib/plans';
 import { useAuth } from '@/auth/AuthContext';
+import { MyPropertiesSection } from '@/features/classic/ClassicSheets';
 
 const PLAN_DESCRIPTIONS: Record<string, string> = {
   Free: 'Map, DP overlay and plot boundaries. Upgrade for owners, history and reports.',
@@ -65,6 +66,9 @@ export function AccountPage({ visible, onClose, onOpenSaved, savedOpen }: {
             </View>
           )}
 
+          {/* plotmitrafront My Profile: the user's submitted properties */}
+          {user && <View style={s.properties}><MyPropertiesSection visible={visible} /></View>}
+
           <View style={s.menu}>
             <Row label="Saved plots" value={savedCount != null ? String(savedCount) : undefined} onPress={onOpenSaved} first />
             <Row label="Downloaded reports" onPress={() => toast.show('Coming soon')} />
@@ -97,7 +101,7 @@ const s = StyleSheet.create({
   title: { fontSize: 20, fontFamily: fonts.extrabold, color: C.dark },
   profile: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 16, flexDirection: 'row', alignItems: 'center', padding: 16, gap: 14 },
   avatar: { width: 42, height: 42, borderRadius: 21, backgroundColor: C.blue, alignItems: 'center', justifyContent: 'center' },
-  mobile: { fontSize: 13, fontFamily: 'monospace', color: C.dark },
+  mobile: { fontSize: 14, fontFamily: fonts.bold, color: C.dark, letterSpacing: 0.3 },
   plan: { borderRadius: 16, backgroundColor: C.dark, padding: 16 },
   planTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   planKicker: { fontSize: 10, fontFamily: fonts.bold, letterSpacing: 0.8, textTransform: 'uppercase', color: '#9aa1ab' },
@@ -105,6 +109,7 @@ const s = StyleSheet.create({
   upgrade: { height: 34, paddingHorizontal: 12, borderRadius: 10, backgroundColor: C.red, justifyContent: 'center' },
   upgradeText: { color: '#fff', fontSize: 12.5, fontFamily: fonts.bold },
   planDesc: { marginTop: 10, fontSize: 12, lineHeight: 17, color: '#cfd3da', fontFamily: fonts.regular },
+  properties: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 16 },
   menu: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 16, overflow: 'hidden' },
   row: { height: 48, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 },
   rowSep: { borderTopWidth: 1, borderTopColor: C.line },

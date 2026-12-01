@@ -8,16 +8,17 @@ export type Plan = {
   price: number;            // charged amount incl. GST (₹)
   priceLabel: string;
   priceLabel1?: string;
-  originalPriceLabel?: string;
   period: string;
   emoji: string;
   color: string;
+  /** card background when selected, and the pay button gradient (planconfig.js) */
+  bgColor: string;
+  gradient?: [string, string];
   recommended?: boolean;
   disabled?: boolean;
   purpose?: string;
   remark?: string;
   isPro?: boolean;
-  isOffer?: boolean;
   features: string[];
 };
 
@@ -44,7 +45,7 @@ const PRO_FEATURES = [
 
 const FREE: Plan = {
   id: 'free', plan_id: 1, name: 'Free', price: 0, priceLabel: '₹0', period: 'forever',
-  emoji: '🌱', color: '#6b7280', disabled: true, features: FREE_FEATURES,
+  emoji: '🌱', color: '#6b7280', bgColor: '#f9fafb', disabled: true, features: FREE_FEATURES,
 };
 
 export const PLANS: { monthly: Plan[]; yearly: Plan[] } = {
@@ -52,12 +53,12 @@ export const PLANS: { monthly: Plan[]; yearly: Plan[] } = {
     FREE,
     {
       id: 'basic-monthly', plan_id: 2, name: 'Basic', price: 352.82, priceLabel: '₹299', priceLabel1: '(excl GST)',
-      period: '30 days', emoji: '⚡', color: '#a855f7', recommended: true,
+      period: '30 days', emoji: '⚡', color: '#a855f7', bgColor: 'rgba(168,85,247,0.04)', gradient: ['#a855f7', '#ec4899'], recommended: true,
       purpose: 'Basic Monthly Subscription', remark: 'Basic monthly purchase', features: BASIC_PLAN_FEATURES,
     },
     {
       id: 'pro-monthly', plan_id: 3, name: 'Pro', price: 942.82, priceLabel: '₹799', priceLabel1: '(excl GST)',
-      period: '30 days', emoji: '👑', color: '#f59e0b', isPro: true,
+      period: '30 days', emoji: '👑', color: '#f59e0b', bgColor: 'rgba(245,158,11,0.04)', gradient: ['#f59e0b', '#ef4444'], isPro: true,
       purpose: 'Pro Monthly Subscription', remark: 'Pro monthly purchase', features: PRO_FEATURES,
     },
   ],
@@ -65,27 +66,17 @@ export const PLANS: { monthly: Plan[]; yearly: Plan[] } = {
     FREE,
     {
       id: 'basic-yearly', plan_id: 4, name: 'Basic', price: 3528.2, priceLabel: '₹2990', priceLabel1: '(excl GST)',
-      period: '365 days', emoji: '⚡', color: '#7c3aed', recommended: true,
+      period: '365 days', emoji: '⚡', color: '#7c3aed', bgColor: 'rgba(124,58,237,0.05)', gradient: ['#7c3aed', '#db2777'], recommended: true,
       purpose: 'Basic Yearly Subscription', remark: 'Basic yearly purchase', features: BASIC_PLAN_FEATURES,
     },
     {
       id: 'pro-yearly', plan_id: 5, name: 'Pro', price: 9428.2, priceLabel: '₹7990', priceLabel1: '(excl GST)',
-      period: '365 days', emoji: '👑', color: '#d97706', isPro: true,
+      period: '365 days', emoji: '👑', color: '#d97706', bgColor: 'rgba(217,119,6,0.05)', gradient: ['#d97706', '#dc2626'], isPro: true,
       purpose: 'Pro Yearly Subscription', remark: 'Pro yearly purchase', features: PRO_FEATURES,
     },
   ],
 };
 
-export const OFFER_PRO_YEARLY: Plan = {
-  id: 'pro-yearly-offer', plan_id: 6, name: 'Pro', price: 5657.92, priceLabel: '₹4,794', priceLabel1: '(excl GST)',
-  originalPriceLabel: '₹9,588', period: '365 days', emoji: '👑', color: '#d97706',
-  purpose: 'Pro Yearly Independence Offer', remark: 'Independence Day 50% off - Pro yearly (vs monthly x12)',
-  isPro: true, isOffer: true, features: PRO_FEATURES,
-};
-
-// Offer valid until Aug 15, 11:59 PM IST
-export const OFFER_END_DATE = new Date('2026-08-15T23:59:59+05:30');
-export const isOfferActive = () => new Date() <= OFFER_END_DATE;
 
 /** Paid tier with a future expiry */
 export const isPlanActive = (p: UserProfile | null | undefined) =>

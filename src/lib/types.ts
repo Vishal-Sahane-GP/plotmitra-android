@@ -1,6 +1,6 @@
 export type LngLatObj = { lng: number; lat: number };
 
-/** A tapped plot (built from the all_features / villagesmh / authorities tiles) */
+/** A tapped plot (built from the all_features / villagesmh tiles) */
 export type Parcel = {
   gut: string | null;
   village: string | null;
@@ -10,7 +10,6 @@ export type Parcel = {
   talukaEn: string | null;
   districtEn: string | null;
   coordinates: LngLatObj;
-  authority?: { name: string | null; category: string | null; district: string | null } | null;
   zone?: string;
   area?: string;
 };

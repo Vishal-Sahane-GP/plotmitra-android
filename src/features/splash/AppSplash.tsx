@@ -16,10 +16,19 @@ const MUTED = '#4a6580';
 const TRACK = '#d3e4f8';
 const LOGO_SIZE = 148;
 const LOGO_SCALE = LOGO_SIZE / 148;
+// Logo + titles + typing line as one block: logo 148, gap 24, name 46 + gap 8 + tag 20, gap 24, typing 28
+const BLOCK_HEIGHT = LOGO_SIZE + 24 + 74 + 24 + 28;
+// The native splash centres the logo alone; once ours takes over, everything slides up by this much
+// so the whole block sits in the middle of the screen
+const LIFT = (BLOCK_HEIGHT - LOGO_SIZE) / 2;
 
-const MIN_DURATION = 1900;   // sequence ends at 1.4s, then a 0.5s hold
+const MIN_DURATION = 1900;   // intro sequence ends at 1.4s, then a 0.5s hold
 const FADE = 450;
-const PHRASES = ['satellite imagery', 'terrain data', 'land parcels', 'DP maps', 'cadastral boundaries'];
+const PHRASES = ['DP Maps', 'Land Parcels', 'Satellite Imagery'];
+// Typing plays all phrases once (~6.6s in all) and the splash waits for it before leaving
+const TYPE_START = 1500;     // first phrase stays on screen until here
+const TYPE_HOLD = 1000;      // pause on a fully typed phrase
+const TYPE_LAST_HOLD = 600;  // pause on the last phrase before the splash fades
 const CLOUD = 'M20 50h110a20 20 0 0 0 0-40 28 28 0 0 0-52-6 22 22 0 0 0-38 12A17 17 0 0 0 20 50z';
 
 const loop = (v: Animated.Value, duration: number, easing = Easing.inOut(Easing.ease)) =>
@@ -37,27 +46,32 @@ function useFadeIn(delay: number, started: boolean) {
   return { opacity: v, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [6, 0] }) }] };
 }
 
-/** Deletes the shown phrase and types the next one (starts 2.4s in, as on the web) */
+/** Deletes the shown phrase and types the next one, once through all phrases; `done` after the last */
 function useTyping(started: boolean) {
   const [text, setText] = useState(PHRASES[0]);
+  const [done, setDone] = useState(false);
   useEffect(() => {
     if (!started) return;
+    const last = PHRASES.length - 1;
     let idx = 0; let len = PHRASES[0].length; let del = true;
     let timer: ReturnType<typeof setTimeout>;
     const tick = () => {
       const word = PHRASES[idx];
       let wait: number;
-      if (!del && len < word.length) { len += 1; wait = 70 + Math.random() * 50; }
-      else if (!del) { del = true; wait = 1400; }
+      if (!del && len < word.length) { len += 1; wait = 60 + Math.random() * 40; }
+      else if (!del) {
+        if (idx === last) { timer = setTimeout(() => setDone(true), TYPE_LAST_HOLD); return; }
+        del = true; wait = TYPE_HOLD;
+      }
       else if (len > 0) { len -= 1; wait = 35; }
-      else { idx = (idx + 1) % PHRASES.length; del = false; wait = 300; }
+      else { idx += 1; del = false; wait = 250; }
       setText(PHRASES[idx].slice(0, len));
       timer = setTimeout(tick, wait);
     };
-    timer = setTimeout(tick, 2400);
+    timer = setTimeout(tick, TYPE_START);
     return () => clearTimeout(timer);
   }, [started]);
-  return text;
+  return { text, done };
 }
 
 function Cloud({ width, style, halfCycle }: { width: number; style: object; halfCycle?: boolean }) {
@@ -81,7 +95,8 @@ function Cloud({ width, style, halfCycle }: { width: number; style: object; half
 
 /**
  * Animated launch screen. The native splash shows the same logo card in the same place, so the
- * hand-over is seamless; this one stays at least 1.9s and until the app is `ready`, then fades out.
+ * hand-over is seamless; this one stays until all typed phrases have shown (~6.6s) and the app is
+ * `ready`, then fades out.
  */
 export function AppSplash({ ready, onShown, onDone }: { ready: boolean; onShown: () => void; onDone: () => void }) {
   const insets = useSafeAreaInsets();
@@ -96,7 +111,9 @@ export function AppSplash({ ready, onShown, onDone }: { ready: boolean; onShown:
   const [started, setStarted] = useState(false);
   const bar = useRef(new Animated.Value(0)).current;
   const caret = useRef(new Animated.Value(1)).current;
-  const typed = useTyping(started);
+  const lift = useRef(new Animated.Value(0)).current;
+  const liftStyle = { transform: [{ translateY: lift.interpolate({ inputRange: [0, 1], outputRange: [0, -LIFT] }) }] };
+  const { text: typed, done: typingDone } = useTyping(started);
   const name = useFadeIn(300, started);
   const tag = useFadeIn(550, started);
   const desc = useFadeIn(550, started);
@@ -106,6 +123,7 @@ export function AppSplash({ ready, onShown, onDone }: { ready: boolean; onShown:
   useEffect(() => {
     if (!started) return;
     Animated.timing(shadow, { toValue: 1, duration: 600, easing: Easing.out(Easing.ease), useNativeDriver: true }).start();
+    Animated.timing(lift, { toValue: 1, duration: 600, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
     const loops = [
       // pmRipple: 0.3s delay once, then 1.6s cycles back to back (ripple starts at 1 = invisible)
       Animated.sequence([
@@ -125,18 +143,18 @@ export function AppSplash({ ready, onShown, onDone }: { ready: boolean; onShown:
     ];
     loops.forEach((l) => l.start());
     return () => loops.forEach((l) => l.stop());
-  }, [started, shadow, ripple, bar, caret]);
+  }, [started, shadow, lift, ripple, bar, caret]);
 
-  // Leave once the app is ready and the sequence has played
+  // Leave once the app is ready and the sequence (all typed phrases included) has played
   useEffect(() => {
-    if (!ready || !started) return;
+    if (!ready || !started || !typingDone) return;
     const wait = Math.max(0, start.current + MIN_DURATION - Date.now());
     const t = setTimeout(() => {
       setLeaving(true);   // like pm-leaving: taps go through to the app while fading
       Animated.timing(fade, { toValue: 0, duration: FADE, useNativeDriver: true }).start(() => onDone());
     }, wait);
     return () => clearTimeout(t);
-  }, [ready, started, fade, onDone]);
+  }, [ready, started, typingDone, fade, onDone]);
 
   const onLayout = (e: LayoutChangeEvent) => {
     if (!height) setHeight(e.nativeEvent.layout.height);
@@ -172,8 +190,8 @@ export function AppSplash({ ready, onShown, onDone }: { ready: boolean; onShown:
           <Cloud width={150} style={{ top: height * 0.15, left: -30 }} />
           <Cloud width={110} halfCycle style={{ top: height * 0.25, right: -24 }} />
 
-          {/* Logo card, centred where the native splash draws it */}
-          <View style={[s.logoWrap, { top: cy - LOGO_SIZE / 2 }]}>
+          {/* Logo card, starts where the native splash draws it, then lifts with the text */}
+          <Animated.View style={[s.logoWrap, { top: cy - LOGO_SIZE / 2 }, liftStyle]}>
             <Animated.View style={[s.logoShadow, { opacity: shadow }]} />
             <View style={s.logo}>
               <View style={s.pin} accessibilityLabel="PlotMitra logo">
@@ -187,9 +205,9 @@ export function AppSplash({ ready, onShown, onDone }: { ready: boolean; onShown:
                   onLoadEnd={markLoaded} fadeDuration={0} />
               </View>
             </View>
-          </View>
+          </Animated.View>
 
-          <View style={[s.center, { top: cy + LOGO_SIZE / 2 + 24 }]}>
+          <Animated.View style={[s.center, { top: cy + LOGO_SIZE / 2 + 24 }, liftStyle]}>
             <View style={s.titles}>
               <Animated.Text style={[s.name, name]}>Plot<Text style={{ color: RED }}>Mitra</Text></Animated.Text>
               <Animated.Text style={[s.tag, tag]}>Sky is the Limit</Animated.Text>
@@ -199,7 +217,7 @@ export function AppSplash({ ready, onShown, onDone }: { ready: boolean; onShown:
               <Text style={s.typed}>{typed}</Text>
               <Animated.View style={[s.caret, { opacity: caret }]} />
             </Animated.View>
-          </View>
+          </Animated.View>
 
           <View style={[s.bottom, { bottom: 56 + insets.bottom }]}>
             <Animated.Text style={[s.desc, desc]}>Land intelligence & geospatial mapping</Animated.Text>

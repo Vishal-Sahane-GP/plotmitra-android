@@ -29,7 +29,6 @@ export type LayerVisibility = {
   todZones: boolean;
   riverMh: boolean;
   waterbody: boolean;
-  authorities: boolean;
 };
 
 export const DEFAULT_VISIBILITY: LayerVisibility = {
@@ -43,11 +42,10 @@ export const DEFAULT_VISIBILITY: LayerVisibility = {
   todZones: false,
   riverMh: false,
   waterbody: false,
-  authorities: false,
 };
 
 export const OVERLAY_KEYS: (keyof LayerVisibility)[] = [
-  'redlineBlueline', 'congestedArea', 'hillStation', 'todZones', 'riverMh', 'waterbody', 'authorities',
+  'redlineBlueline', 'congestedArea', 'hillStation', 'todZones', 'riverMh', 'waterbody',
 ];
 
 type Spec = {
@@ -85,8 +83,6 @@ const RP_FILL_OPACITY: any = ['match', ['get', 'ZONE'],
   'Public Semi Public', 0.79, 'Special Economic Zone', 0.82,
   'Transportation', 0.81, 'Hill Station', 0, 'Hill_Top_Hill_Slope', 0, 0.65];
 
-const AUTH_COLOR: any = ['match', ['get', 'category'],
-  'Municipal Corporation', '#7b2cbf', 'Municipal Council', '#d6336c', 'Nagar Panchayat', '#fab005', '#cccccc'];
 
 /** Vector sources in render order. `group` decides which visibility flag controls each layer. */
 export type VectorSourceDef = {
@@ -205,15 +201,6 @@ export const OVERLAY_SOURCES: VectorSourceDef[] = [
         paint: { 'fill-color': '#00897B', 'fill-opacity': 0.5 } },
       { id: 'waterbody_outline', type: 'line', 'source-layer': 'Waterbody', minzoom: 15, group: 'waterbody',
         paint: { 'line-color': '#004D40', 'line-width': 1.5, 'line-opacity': 1 } },
-    ],
-  },
-  {
-    id: 'authorities_source', path: 'maharashtra_authorities', minzoom: 10, maxzoom: 22,
-    layers: [
-      { id: 'authorities', type: 'fill', 'source-layer': 'maharashtra_authorities', minzoom: 10, group: 'authorities',
-        paint: { 'fill-color': AUTH_COLOR, 'fill-opacity': 0 } },
-      { id: 'authorities_outline', type: 'line', 'source-layer': 'maharashtra_authorities', minzoom: 10, group: 'authorities',
-        paint: { 'line-color': AUTH_COLOR, 'line-width': 2, 'line-opacity': 1 } },
     ],
   },
   // Drawn last so it sits on top (web moves it to the top after adding)

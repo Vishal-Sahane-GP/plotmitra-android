@@ -1,4 +1,5 @@
 import { planJson } from '@/lib/planRequest';
+import type { Parcel } from '@/lib/types';
 
 // Same endpoints as the web panels (note: owners uses a single /api prefix)
 const ROOT = 'https://plotmitra.geopulsea.com/api';
@@ -67,18 +68,10 @@ export function financialYears(startYear = 2015) {
 
 export const pointGeometry = (lng: number, lat: number): Geometry => ({ type: 'Point', coordinates: [lng, lat] });
 
-/** "RESIDENTIAL ZONE R1A" → "Residential Zone R1A" (mixed-case values unchanged) */
-export const normalCase = (s: unknown) => {
-  const str = String(s);
-  if (str !== str.toUpperCase()) return str;
-  return str.replace(/\S+/g, (w) => (/\d/.test(w) ? w : w.charAt(0) + w.slice(1).toLowerCase()));
-};
 
-const ZONE_SWATCHES: [string, string][] = [
-  ['residential', '#f2c94c'], ['commercial', '#6f9be8'], ['industrial', '#b08ad9'],
-  ['agricultur', '#a3d47e'], ['green', '#3f9c57'], ['public', '#ea7b7a'],
-];
-export const zoneSwatch = (zone: unknown) => {
-  const z = String(zone).toLowerCase();
-  return ZONE_SWATCHES.find(([k]) => z.includes(k))?.[1] || '#d9dde3';
-};
+
+/** Request fields for a tapped plot (English names fall back to the Marathi ones) */
+export const parcelInfo = (p: Parcel | null): ParcelInfo | null => p && ({
+  gut: p.gut, village: p.village, taluka: p.taluka, district: p.district,
+  villageEn: p.villageEn || p.village, talukaEn: p.talukaEn || p.taluka, districtEn: p.districtEn || p.district,
+});

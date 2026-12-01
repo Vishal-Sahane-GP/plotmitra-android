@@ -17,11 +17,12 @@ export function useSaveParcel(parcel: Parcel | null) {
     return subscribeBookmarks(() => setSaved(isBookmarked(parcel)));
   }, [parcel]);
 
-  const toggle = async () => {
+  /** Saves (with `name`, default "Gut … village") or removes the bookmark */
+  const toggle = async (name?: string) => {
     if (!isLoggedIn) { events.openLogin.emit(); return; }
     if (!parcel || saving) return;
     setSaving(true);
-    const res = await toggleBookmark(parcel, getZoom() || 16, saved ? undefined : defaultBookmarkName(parcel));
+    const res = await toggleBookmark(parcel, getZoom() || 16, saved ? undefined : (name?.trim() || defaultBookmarkName(parcel)));
     setSaved(res.saved);
     setSaving(false);
     if (res.saved) notifySuccess();

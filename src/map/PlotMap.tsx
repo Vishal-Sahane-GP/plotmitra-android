@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Keyboard, StyleSheet, Text, View } from 'react-native';
+import Svg, { Circle, Path } from 'react-native-svg';
 import {
   Camera,
   GeoJSONSource,
@@ -12,6 +13,7 @@ import {
   VectorSource,
 } from '@maplibre/maplibre-react-native';
 import { getCurrentAccessToken, onAccessTokenChange } from '@/lib/storage';
+import { getRestoredSession, updateSession } from '@/lib/session';
 import { useAuth } from '@/auth/AuthContext';
 import {
   AUTH_SOURCES,
@@ -25,6 +27,9 @@ import {
   type VectorSourceDef,
 } from './layers';
 import { useMapState, type ToolOverlay } from './MapContext';
+import { parcelKey } from '@/lib/types';
+import { events } from '@/lib/events';
+import { ParcelPopupMarker, popupPressedRecently } from '@/features/plot/ParcelMapPopup';
 
 const AUTH_HEADER_ID = 'pm-tiles-auth';
 
@@ -123,9 +128,13 @@ function OverlayLayers({ id, overlay }: { id: string; overlay: ToolOverlay | nul
 
 export const OVERLAY_IDS = ['kml', 'draw', 'measure', 'slope'] as const;
 
-type Props = { showUserLocation?: boolean };
+type Props = {
+  showUserLocation?: boolean;
+  /** "Get report" on the plot popup started a download */
+  onReport?: () => void;
+};
 
-export function PlotMap({ showUserLocation }: Props) {
+export function PlotMap({ showUserLocation, onReport }: Props) {
   const { token, headerReady } = useTileAuth();
   const { isLoggedIn } = useAuth();
   const m = useMapState();
@@ -137,12 +146,21 @@ export function PlotMap({ showUserLocation }: Props) {
   const authed = isLoggedIn && !!token && headerReady;
   // Contours and tool overlays re-key on login so they are re-added above the tile sources
   const keySuffix = authed ? 'in' : 'out';
+  // Opens where the user left it (snapshot exists only for logged-in users), else Pune
+  const [initialView] = useState(() => getRestoredSession().camera ?? { center: [73.8567, 18.5204] as [number, number], zoom: 10, bearing: 0 });
 
   const onPress = async (e: any) => {
     const { lngLat, point } = e.nativeEvent as { lngLat: [number, number]; point: [number, number] };
+    // Android keeps the keyboard open on taps outside the text box: close it (and the search list)
+    Keyboard.dismiss();
+    events.mapTap.emit();
     if (m.pressHandler.current) { m.pressHandler.current({ lngLat, point }); return; }
     if (m.blockParcelTap.current) return;
+    // Same tap as a "Get report" press: no plot lookup. Checked again after the lookup,
+    // in case the popup's press event arrives after the map's.
+    if (popupPressedRecently()) return;
     const parcel = await m.parcelAt(point, lngLat);
+    if (popupPressedRecently()) return;
     if (parcel) m.setSelectedParcel(parcel);
   };
 
@@ -152,12 +170,10 @@ export function PlotMap({ showUserLocation }: Props) {
       style={StyleSheet.absoluteFill}
       mapStyle={BASE_STYLE as any}
       logo={false}
-      attribution={main}
-      attributionPosition={{ bottom: 70, right: 8 }}
-      compass={main}
-      compassPosition={{ top: 330, right: 12 }}
-      scaleBar={main}
-      scaleBarPosition={{ bottom: 70, left: 8 }}
+      // plotmitrafront hides the compass and the scale bar (index.css); the (i) attribution is hidden too (user's choice)
+      attribution={false}
+      compass={false}
+      scaleBar={false}
       touchPitch={false}
       dragPan={main}
       touchZoom={main}
@@ -168,6 +184,7 @@ export function PlotMap({ showUserLocation }: Props) {
         const { zoom, center, bearing } = e.nativeEvent;
         m.setCamera(zoom, center);
         m.viewSync.current?.({ center, zoom, bearing });
+        if (isLoggedIn) updateSession({ camera: { center, zoom, bearing: bearing ?? 0 } });
       } : undefined}
       onRegionIsChanging={main ? (e) => {
         const { zoom, center, bearing } = e.nativeEvent;
@@ -175,7 +192,7 @@ export function PlotMap({ showUserLocation }: Props) {
         m.viewSync.current?.({ center, zoom, bearing });
       } : undefined}
     >
-      <Camera ref={main ? m.cameraRef : undefined} initialViewState={{ center: [73.8567, 18.5204], zoom: 10 }} />
+      <Camera ref={main ? m.cameraRef : undefined} initialViewState={initialView} />
 
       {/* Basemaps (both mounted; only one visible, so switching is instant) */}
       {(['osm', 'satellite'] as const).map((b) => (
@@ -222,13 +239,40 @@ export function PlotMap({ showUserLocation }: Props) {
 
           {OVERLAY_IDS.map((id) => <OverlayLayers key={`${id}-${keySuffix}`} id={id} overlay={m.overlays[id] ?? null} />)}
 
+          {/* Slope tool: arrow following the elevation chart (web SlopeTool hover marker) */}
+          {m.overlays.slope?.arrow && (
+            <Marker id="slope-arrow" lngLat={m.overlays.slope.arrow.coord} anchor="center">
+              <View pointerEvents="none" style={{ transform: [{ rotate: `${m.overlays.slope.arrow.bearing}deg` }] }}>
+                <Svg width={36} height={36} viewBox="0 0 36 36">
+                  <Circle cx={18} cy={18} r={16} fill="#fff" stroke="#ec4899" strokeWidth={2.5} />
+                  <Path d="M18 7 L26 24 L18 20 L10 24 Z" fill="#ec4899" />
+                  <Circle cx={18} cy={18} r={3} fill="#ec4899" />
+                </Svg>
+              </View>
+            </Marker>
+          )}
+
           {m.selectedParcel && m.tool === 'none' && (
             <Marker id="parcel-dot" lngLat={[m.selectedParcel.coordinates.lng, m.selectedParcel.coordinates.lat]} anchor="center">
               <View style={styles.parcelDot} />
             </Marker>
           )}
 
-          {m.searchMarker && (
+          {/* "Gut 260, Village · Get report" card above the dot (web: ParcelMapPopup.jsx) */}
+          {m.selectedParcel?.gut && m.tool === 'none' && (
+            <ParcelPopupMarker key={parcelKey(m.selectedParcel)} parcel={m.selectedParcel} isLoggedIn={isLoggedIn} onReport={onReport} />
+          )}
+
+          {m.searchMarker?.pin && (
+            <Marker key={`pin-${m.searchMarker.coord.join(',')}`} id="select-pin" lngLat={m.searchMarker.coord} anchor="bottom">
+              <Svg width={27} height={41} viewBox="0 0 27 41">
+                <Path d="M13.5 0C6.04 0 0 6.04 0 13.5 0 23.6 13.5 41 13.5 41S27 23.6 27 13.5C27 6.04 20.96 0 13.5 0z" fill={m.searchMarker.color} />
+                <Circle cx={13.5} cy={13.5} r={5.5} fill="#fff" />
+              </Svg>
+            </Marker>
+          )}
+
+          {m.searchMarker && !m.searchMarker.pin && (
             <Marker id="search-pin" lngLat={m.searchMarker.coord} anchor="bottom">
               <View style={styles.pinWrap}>
                 <View style={styles.pinCard}>

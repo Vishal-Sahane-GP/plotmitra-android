@@ -107,8 +107,6 @@ export async function api<T = unknown>(path: string, opts: Opts = {}): Promise<T
 // ── Auth endpoints ─────────────────────────────────────────────────────────
 export const authApi = {
   sendOtp: (mobile: string) => api<{ message: string }>('/auth/send-otp', { body: { mobile }, auth: false }),
-  resendOtp: (mobile: string, retry_type: 'text' | 'voice' = 'text') =>
-    api<{ message: string }>('/auth/resend-otp', { body: { mobile, retry_type }, auth: false }),
   verifyOtp: (mobile: string, otp: string) =>
     api<TokenResponse>('/auth/verify-otp', { body: { mobile, otp }, auth: false }),
   me: () => api<UserProfile>('/auth/me'),

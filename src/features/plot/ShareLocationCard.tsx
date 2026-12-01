@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { Linking, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { Info, Link2, MapPin, MessageCircle, Share2 } from 'lucide-react-native';
-import { C, CloseButton } from '@/components/ui';
+import { Info, Link2, MapPin, MessageCircle, Share2, X } from 'lucide-react-native';
+import { C } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
 
 // Google Maps expects latitude first
@@ -35,13 +35,13 @@ export function ShareLocationCard({ lat, lng, onClose }: { lat: number; lng: num
           <Text style={s.title}>Share this location</Text>
           <Text style={s.sub}>Anyone with the link can open it in Google Maps</Text>
         </View>
-        <CloseButton onPress={onClose} size={28} />
+        <Pressable onPress={onClose} hitSlop={8} style={s.close} accessibilityLabel="Close share"><X size={14} color="#475569" /></Pressable>
       </View>
 
       <View style={s.linkRow}>
         <Link2 size={16} color={C.faint} />
         <Text style={s.link} numberOfLines={1}>{link.replace('https://www.', '')}</Text>
-        <Pressable onPress={copy} style={[s.copy, { backgroundColor: copied ? '#22c55e' : '#7c3aed' }]}>
+        <Pressable onPress={copy} style={[s.copy, { backgroundColor: copied ? '#22c55e' : '#9333ea' }]}>
           <Text style={s.copyText}>{copied ? 'Copied' : 'Copy link'}</Text>
         </Pressable>
       </View>
@@ -65,6 +65,7 @@ export function ShareLocationCard({ lat, lng, onClose }: { lat: number; lng: num
 
 const s = StyleSheet.create({
   card: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 16, padding: 16, gap: 14, elevation: 4 },
+  close: { width: 28, height: 28, borderRadius: 8, backgroundColor: '#f1f5f9', alignItems: 'center', justifyContent: 'center' },
   head: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   title: { fontSize: 15, fontFamily: fonts.extrabold, color: '#1e293b' },
   sub: { fontSize: 12, color: '#64748b', fontFamily: fonts.regular },
