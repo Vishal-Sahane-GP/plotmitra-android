@@ -113,8 +113,10 @@ function ZoomBadge() {
   return <Text style={s.zoom}>z{zoom.toFixed(1)}</Text>;
 }
 
-export function PlacesSearch({ onSelect, onMenu }: {
+export function PlacesSearch({ onSelect, onMenu, onClear }: {
   onSelect: (p: PlaceSelection) => void; onMenu: () => void;
+  /** ✕ in the search bar */
+  onClear?: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [predictions, setPredictions] = useState<Prediction[]>([]);
@@ -180,12 +182,16 @@ export function PlacesSearch({ onSelect, onMenu }: {
   };
 
   const pick = async (p: Prediction) => {
+    const id = ++reqId.current; // also drops a search still running, so stop its spinner here
+    setLoading(false);
     Keyboard.dismiss(); setKeepOpen(false);
     const name = p.structured_formatting.main_text;
     setQuery(name); setPredictions([]); setVillages([]); setSelected(true);
     try {
       const url = `https://maps.googleapis.com/maps/api/place/details/json?place_id=${p.place_id}&fields=geometry,name&key=${API_KEY}`;
       const data = await (await fetch(url)).json();
+      // Cleared or searched again while the place was loading
+      if (id !== reqId.current) return;
       const g = data.result?.geometry;
       if (!g?.location) return;
       const vp = g.viewport;
@@ -211,7 +217,7 @@ export function PlacesSearch({ onSelect, onMenu }: {
     }
   };
 
-  const clear = () => { reqId.current++; setKeepOpen(false); setQuery(''); setPredictions([]); setVillages([]); setError(null); setLoading(false); input.current?.focus(); };
+  const clear = () => { onClear?.(); reqId.current++; setKeepOpen(false); setQuery(''); setPredictions([]); setVillages([]); setError(null); setLoading(false); input.current?.focus(); };
   const coords = parseCoords(query);
   const hasResults = villages.length > 0 || predictions.length > 0;
   const empty = focused && !selected && !loading && !error && !coords && query.trim().length >= 3 && !hasResults;

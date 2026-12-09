@@ -48,6 +48,8 @@ function RootStack() {
   );
 }
 
+export { ErrorScreen as ErrorBoundary } from '@/components/ErrorScreen';
+
 export default function RootLayout() {
   return (
     <SafeAreaProvider>

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Animated, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { X } from 'lucide-react-native';
+import { MessageCircle, X } from 'lucide-react-native';
 import { Sheet } from '@/components/ui';
 import { Gradient } from '@/components/Gradient';
 import { fonts } from '@/lib/fonts';
@@ -23,12 +23,12 @@ export function ChatSheet({ visible, onClose, parcel }: { visible: boolean; onCl
   const insets = useSafeAreaInsets();
   return (
     <Sheet visible={visible} onClose={onClose} bottom={0} height="55%" zIndex={60} elevation={20} backdrop={false}
-      style={{ borderTopLeftRadius: 24, borderTopRightRadius: 24 }}>
+      style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#f3f4f6' }}>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, paddingBottom: insets.bottom }}>
-        <View style={s.handleWrap}><View style={s.handle} /></View>
         <View style={s.header}>
-          <Text style={s.title}>Land Assistant</Text>
-          <Pressable onPress={onClose} hitSlop={8} style={{ padding: 8 }} accessibilityLabel="Close"><X size={20} color="#4b5563" /></Pressable>
+          <Gradient />
+          <View style={s.headLeft}><MessageCircle size={16} color="#fff" /><Text style={s.title}>Land Assistant</Text></View>
+          <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close"><X size={16} color="rgba(255,255,255,0.8)" strokeWidth={2.2} /></Pressable>
         </View>
         <Chat parcel={parcel} onClose={onClose} />
       </KeyboardAvoidingView>
@@ -178,13 +178,9 @@ function TypingDots() {
 }
 
 const s = StyleSheet.create({
-  handleWrap: { alignItems: 'center', paddingTop: 12, paddingBottom: 4 },
-  handle: { width: 40, height: 4, borderRadius: 2, backgroundColor: '#d1d5db' },
-  header: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 8,
-    backgroundColor: '#faf5ff', borderBottomWidth: 1, borderBottomColor: '#111827',
-  },
-  title: { fontSize: 18, fontFamily: fonts.bold, color: '#111827' },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, overflow: 'hidden' },
+  headLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  title: { color: '#fff', fontSize: 14, fontFamily: fonts.bold },
   gate: { alignItems: 'center', gap: 16, paddingVertical: 32, paddingHorizontal: 20 },
   crown: { width: 64, height: 64, borderRadius: 16, backgroundColor: '#fefce8', alignItems: 'center', justifyContent: 'center' },
   gateTitle: { fontSize: 14, fontFamily: fonts.semibold, color: '#334155' },

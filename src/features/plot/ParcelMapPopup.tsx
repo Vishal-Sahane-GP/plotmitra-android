@@ -19,6 +19,8 @@ import { reportJob, useReportJob } from './reportJob';
 let lastPopupPress = 0;
 const SAME_TAP_MS = 500;
 export const popupPressedRecently = () => Date.now() - lastPopupPress < SAME_TAP_MS;
+/** Call from the onPress of any card on the map (this popup, the searched-place card) */
+export const markPopupPress = () => { lastPopupPress = Date.now(); };
 
 export function ParcelPopupMarker({ parcel, isLoggedIn, onReport }: {
   parcel: Parcel; isLoggedIn: boolean; onReport?: () => void;
@@ -30,7 +32,7 @@ export function ParcelPopupMarker({ parcel, isLoggedIn, onReport }: {
   const label = `Gut ${parcel.gut}${place ? `, ${place}` : ''}`;
 
   const onPress = () => {
-    lastPopupPress = Date.now();
+    markPopupPress();
     // One report at a time; the card shows the one in progress
     if (!isLoggedIn || job.status === 'running' || job.status === 'needFolder') return;
     reportJob.start({ key, label, gut: parcel.gut, village: parcel.village, taluka: parcel.taluka, district: parcel.district });

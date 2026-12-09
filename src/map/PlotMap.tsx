@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import {
@@ -11,6 +11,8 @@ import {
   RasterSource,
   TransformRequestManager,
   VectorSource,
+  type CameraRef,
+  type MapRef,
 } from '@maplibre/maplibre-react-native';
 import { getCurrentAccessToken, onAccessTokenChange } from '@/lib/storage';
 import { getRestoredSession, updateSession } from '@/lib/session';
@@ -29,7 +31,8 @@ import {
 import { useMapState, type ToolOverlay } from './MapContext';
 import { parcelKey } from '@/lib/types';
 import { events } from '@/lib/events';
-import { ParcelPopupMarker, popupPressedRecently } from '@/features/plot/ParcelMapPopup';
+import { X } from 'lucide-react-native';
+import { ParcelPopupMarker, markPopupPress, popupPressedRecently } from '@/features/plot/ParcelMapPopup';
 
 const AUTH_HEADER_ID = 'pm-tiles-auth';
 
@@ -132,13 +135,35 @@ type Props = {
   showUserLocation?: boolean;
   /** "Get report" on the plot popup started a download */
   onReport?: () => void;
+  /**
+   * 'compare': the copy the compare slider shows above its line. The web app (Mobilecompareslider.jsx)
+   * clips only the layers from plu1_fill up to geoserver-dp-layer — DP fill/outline, RP fill/outline and
+   * the DP raster — so this copy draws everything else (same basemap, history imagery, boundaries,
+   * zones, contours, tool shapes), takes no touches and follows the main map's camera.
+   */
+  variant?: 'main' | 'compare';
+  /** compare variant: camera the slider moves in step with the main map */
+  compareCameraRef?: React.Ref<CameraRef>;
+  /** compare variant: where the copy opens (the main map's view when compare was opened) */
+  compareInitialView?: { center: [number, number]; zoom: number };
 };
 
-export function PlotMap({ showUserLocation, onReport }: Props) {
+export function PlotMap({ showUserLocation, onReport, variant = 'main', compareCameraRef, compareInitialView }: Props) {
   const { token, headerReady } = useTileAuth();
   const { isLoggedIn } = useAuth();
   const m = useMapState();
-  const main = true;
+  const main = variant === 'main';
+
+  // The native map methods (project, unproject, queryRenderedFeatures…) crash on Android with a
+  // NullPointerException when called before the native map exists (MLRNMapView uses mapLibreMap!!).
+  // So the app's m.mapRef is filled only once the style has loaded, and cleared when the map goes away;
+  // until then every caller sees no map and skips its call (they all check for it).
+  const nativeRef = useRef<MapRef | null>(null);
+  useEffect(() => {
+    if (!main) return;
+    const appRef = m.mapRef;
+    return () => { appRef.current = null; };
+  }, [main, m.mapRef]);
   const satellite = !!m.waybackRelease;
   const vis: VisCtx = { visibility: m.visibility, dp: m.dpVisible };
   // The geopulsea tile sources need the login token (401 without it), so they are not mounted
@@ -147,13 +172,17 @@ export function PlotMap({ showUserLocation, onReport }: Props) {
   // Contours and tool overlays re-key on login so they are re-added above the tile sources
   const keySuffix = authed ? 'in' : 'out';
   // Opens where the user left it (snapshot exists only for logged-in users), else Pune
-  const [initialView] = useState(() => getRestoredSession().camera ?? { center: [73.8567, 18.5204] as [number, number], zoom: 10, bearing: 0 });
+  const [initialView] = useState(() => (!main && compareInitialView)
+    || getRestoredSession().camera
+    || { center: [73.8567, 18.5204] as [number, number], zoom: 10, bearing: 0 });
 
   const onPress = async (e: any) => {
     const { lngLat, point } = e.nativeEvent as { lngLat: [number, number]; point: [number, number] };
     // Android keeps the keyboard open on taps outside the text box: close it (and the search list)
     Keyboard.dismiss();
     events.mapTap.emit();
+    // Same tap as closing the searched-place card: not a measure / elevation point either
+    if (popupPressedRecently()) return;
     if (m.pressHandler.current) { m.pressHandler.current({ lngLat, point }); return; }
     if (m.blockParcelTap.current) return;
     // Same tap as a "Get report" press: no plot lookup. Checked again after the lookup,
@@ -166,7 +195,11 @@ export function PlotMap({ showUserLocation, onReport }: Props) {
 
   return (
     <Map
-      ref={main ? m.mapRef : undefined}
+      ref={main ? nativeRef : undefined}
+      onDidFinishLoadingStyle={main ? () => { m.mapRef.current = nativeRef.current; } : undefined}
+      // Android: the default GLSurfaceView draws in its own window layer — it ignores the compare clip
+      // box (overflow: hidden) and ends up behind the main map. A TextureView clips and stacks like any view.
+      androidView={main ? 'surface' : 'texture'}
       style={StyleSheet.absoluteFill}
       mapStyle={BASE_STYLE as any}
       logo={false}
@@ -192,7 +225,7 @@ export function PlotMap({ showUserLocation, onReport }: Props) {
         m.viewSync.current?.({ center, zoom, bearing });
       } : undefined}
     >
-      <Camera ref={main ? m.cameraRef : undefined} initialViewState={initialView} />
+      <Camera ref={main ? m.cameraRef : compareCameraRef} initialViewState={initialView} />
 
       {/* Basemaps (both mounted; only one visible, so switching is instant) */}
       {(['osm', 'satellite'] as const).map((b) => (
@@ -211,9 +244,9 @@ export function PlotMap({ showUserLocation, onReport }: Props) {
         </RasterSource>
       )}
 
-      {main && (
-        <>
-          {authed && (
+      <>
+          {/* DP (plu1) and RP vectors — left out of the compare copy, like the web's scissor clip */}
+          {authed && main && (
             <>
               <SourceLayers def={AUTH_SOURCES[0]} vis={vis} opacity={m.opacity} satellite={satellite} keySuffix={keySuffix} />
               <SourceLayers def={AUTH_SOURCES[1]} vis={vis} opacity={m.opacity} satellite={satellite} keySuffix={keySuffix} />
@@ -221,7 +254,7 @@ export function PlotMap({ showUserLocation, onReport }: Props) {
           )}
 
           {/* DP plan raster (GeoServer WMS through the backend, token in the URL), from zoom 15 */}
-          {authed && token && (
+          {authed && token && main && (
             <RasterSource key={`dp-${token.slice(-12)}`} id="geoserver-dp-source" tiles={[DP_WMS_URL(token)]} tileSize={256}>
               {/* Below the plot boundaries, like the web app (added before all_features_fill) */}
               <Layer id="geoserver-dp-layer" type="raster" minzoom={15} beforeId="all_features_fill"
@@ -272,12 +305,18 @@ export function PlotMap({ showUserLocation, onReport }: Props) {
             </Marker>
           )}
 
+          {/* Searched place: a tap anywhere on the card closes it (a Marker takes one tap for the whole
+              card, see ParcelMapPopup); the ✕ shows that it can be closed */}
           {m.searchMarker && !m.searchMarker.pin && (
-            <Marker id="search-pin" lngLat={m.searchMarker.coord} anchor="bottom">
+            <Marker id="search-pin" lngLat={m.searchMarker.coord} anchor="bottom"
+              onPress={main ? () => { markPopupPress(); m.setSearchMarker(null); } : undefined}>
               <View style={styles.pinWrap}>
-                <View style={styles.pinCard}>
-                  <Text style={styles.pinTitle} numberOfLines={1}>{m.searchMarker.title}</Text>
-                  {!!m.searchMarker.subtitle && <Text style={styles.pinSub} numberOfLines={1}>{m.searchMarker.subtitle}</Text>}
+                <View style={styles.pinCard} accessibilityRole="button" accessibilityLabel={`Close ${m.searchMarker.title}`}>
+                  <View style={styles.pinTexts}>
+                    <Text style={styles.pinTitle} numberOfLines={1}>{m.searchMarker.title}</Text>
+                    {!!m.searchMarker.subtitle && <Text style={styles.pinSub} numberOfLines={1}>{m.searchMarker.subtitle}</Text>}
+                  </View>
+                  <View style={styles.pinClose}><X size={14} color="#4b5563" strokeWidth={2.5} /></View>
                 </View>
                 <View style={[styles.pin, { backgroundColor: m.searchMarker.color }]} />
               </View>
@@ -285,8 +324,7 @@ export function PlotMap({ showUserLocation, onReport }: Props) {
           )}
 
           {showUserLocation && <NativeUserLocation />}
-        </>
-      )}
+      </>
     </Map>
   );
 }
@@ -298,9 +336,12 @@ const styles = StyleSheet.create({
   },
   pinWrap: { alignItems: 'center' },
   pinCard: {
+    flexDirection: 'row', alignItems: 'center', gap: 10,
     backgroundColor: '#fff', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8,
     maxWidth: 240, elevation: 6, marginBottom: 6,
   },
+  pinTexts: { flexShrink: 1 },
+  pinClose: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#f1f3f6', alignItems: 'center', justifyContent: 'center' },
   pinTitle: { fontSize: 13, fontWeight: '700', color: '#111827' },
   pinSub: { fontSize: 11, color: '#6b7280', marginTop: 2 },
   pin: { width: 18, height: 18, borderRadius: 9, borderWidth: 3, borderColor: '#fff', elevation: 4 },

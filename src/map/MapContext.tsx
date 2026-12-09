@@ -237,12 +237,33 @@ export function MapProvider({ children }: { children: ReactNode }) {
   const parcelAt = useCallback(async (point: [number, number], lngLat: [number, number]): Promise<Parcel | null> => {
     const map = mapRef.current;
     if (!map) return null;
-    const [plots, villages] = await Promise.all([
+    // Authorities: both fills are invisible and always on, so the authority is found whether or not the
+    // Maharashtra Authorities overlay (outlines) is switched on
+    const [plots, villages, authorities, regions] = await Promise.all([
       map.queryRenderedFeatures(point, { layers: ['all_features_fill'] }).catch(() => []),
       map.queryRenderedFeatures(point, { layers: ['villagesmh_fill'] }).catch(() => []),
+      map.queryRenderedFeatures(point, { layers: ['authorities'] }).catch(() => []),
+      map.queryRenderedFeatures(point, { layers: ['authority_fill'] }).catch(() => []),
     ]);
     const p = (plots[0]?.properties ?? {}) as Record<string, unknown>;
     const vp = villages[0]?.properties as Record<string, unknown> | undefined;
+    const ap = authorities[0]?.properties as Record<string, unknown> | undefined;
+    // All text is the DB's own values (same as the web app, addLayers.js):
+    // 1. maharashtra_authorities (name / category / district): city, council or Nagar Panchayat
+    // 2. otherwise the authority table row (authorityname / authoritytype / district), e.g.
+    //    PMR / Metropolitian Region; "restrict" rows (camp / defence) are skipped.
+    //    No local-body chip here: the DB has no Gram Panchayat data for villages.
+    const rp = regions
+      .map((f) => (f.properties ?? {}) as Record<string, unknown>)
+      .find((r) => str(r.authorityname) && str(r.authoritytype)?.toLowerCase() !== 'restrict');
+    const authority: Parcel['authority'] = ap
+      ? {
+          name: str(ap.name), category: str(ap.category), district: str(ap.district),
+          fullName: str(ap.name) && str(ap.category) ? `${str(ap.name)} ${str(ap.category)}` : null,
+        }
+      : rp
+        ? { name: str(rp.authorityname), fullName: str(rp.authoritytype), category: null, district: str(rp.district) }
+        : null;
     return {
       gut: str(p.guts),
       village: str(p.villages),
@@ -252,6 +273,7 @@ export function MapProvider({ children }: { children: ReactNode }) {
       talukaEn: str(vp?.taluka) || str(p.talukas),
       districtEn: str(vp?.district) || str(p.districts),
       coordinates: { lng: lngLat[0], lat: lngLat[1] },
+      authority,
     };
   }, []);
 

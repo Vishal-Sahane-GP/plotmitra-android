@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -29,21 +30,43 @@ export const C = {
   green: '#1f8a4c',
 };
 
+const DEFAULT_EASING = Easing.out(Easing.cubic);
+
+type PresenceOptions = {
+  /** Closing duration (defaults to the opening one) */
+  outDuration?: number;
+  inEasing?: (t: number) => number;
+  outEasing?: (t: number) => number;
+};
+
 /** Keeps children mounted while they animate out */
-export function usePresence(visible: boolean, duration = 220) {
+export function usePresence(visible: boolean, duration = 220, opts?: PresenceOptions) {
   const [mounted, setMounted] = useState(visible);
   const anim = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  // Pass a module-level constant as opts, so these stay stable between renders
+  const { outDuration = duration, inEasing = DEFAULT_EASING, outEasing = DEFAULT_EASING } = opts ?? {};
   useEffect(() => {
     if (visible) setMounted(true);
+    // Starts from wherever the value is, so closing mid-open (or the reverse) never jumps
     Animated.timing(anim, {
       toValue: visible ? 1 : 0,
-      duration,
-      easing: Easing.out(Easing.cubic),
+      duration: visible ? duration : outDuration,
+      easing: visible ? inEasing : outEasing,
       useNativeDriver: true,
     }).start(({ finished }) => { if (finished && !visible) setMounted(false); });
-  }, [visible, anim, duration]);
+  }, [visible, anim, duration, outDuration, inEasing, outEasing]);
   return { mounted, anim };
 }
+
+// Bottom sheets: an unhurried glide up that settles softly, and a smooth glide back down.
+// In: the iOS sheet curve — an even, steady rise with a long soft landing (not a fast "shoot" then crawl).
+// Out: ease-in-out, so it starts gently and is already easing off as it leaves the screen (no snap).
+const SHEET_IN_MS = 480;
+const SHEET_PRESENCE: PresenceOptions = {
+  outDuration: 360,
+  inEasing: Easing.bezier(0.32, 0.72, 0, 1),
+  outEasing: Easing.bezier(0.4, 0, 0.6, 1),
+};
 
 /** Android back button closes the top-most open layer */
 export function useBackClose(active: boolean, onClose: () => void) {
@@ -76,10 +99,18 @@ type SheetProps = {
 /** Bottom sheet with slide-up animation and optional dimmed backdrop */
 export function Sheet({ visible, onClose, children, bottom = 0, maxHeight = '82%', height, backdrop = true,
   dismissOnBackdrop = true, style, zIndex = 60, elevation, onHeight }: SheetProps) {
-  const { mounted, anim } = usePresence(visible);
+  const { mounted, anim } = usePresence(visible, SHEET_IN_MS, SHEET_PRESENCE);
   useBackClose(visible, onClose);
+  const { height: windowH } = useWindowDimensions();
+  // The sheet's own height: it slides in from fully below the screen edge. Until it is measured the
+  // screen height is used, so the very first frame is already off-screen (no flash at the final spot).
+  const [sheetH, setSheetH] = useState(0);
   if (!mounted) return null;
-  const translateY = anim.interpolate({ inputRange: [0, 1], outputRange: [60, 0] });
+  const travel = (sheetH || windowH) + bottom;
+  const translateY = anim.interpolate({ inputRange: [0, 1], outputRange: [travel, 0] });
+  // Solid early in the rise (never see-through while it moves up); on closing it fades out over the
+  // last part of the slide, as it reaches the screen edge
+  const opacity = anim.interpolate({ inputRange: [0, 0.4, 1], outputRange: [0, 1, 1] });
   return (
     <View style={[StyleSheet.absoluteFill, { zIndex, ...(elevation ? { elevation } : {}) }]} pointerEvents="box-none">
       {backdrop && (
@@ -88,8 +119,12 @@ export function Sheet({ visible, onClose, children, bottom = 0, maxHeight = '82%
         </Animated.View>
       )}
       <Animated.View
-        onLayout={onHeight ? (e) => onHeight(e.nativeEvent.layout.height) : undefined}
-        style={[styles.sheet, { bottom, maxHeight, ...(height ? { height } : {}), opacity: anim, transform: [{ translateY }] }, style]}
+        onLayout={(e) => {
+          const h = e.nativeEvent.layout.height;
+          setSheetH(h);
+          onHeight?.(h);
+        }}
+        style={[styles.sheet, { bottom, maxHeight, ...(height ? { height } : {}), opacity, transform: [{ translateY }] }, style]}
       >
         {children}
       </Animated.View>

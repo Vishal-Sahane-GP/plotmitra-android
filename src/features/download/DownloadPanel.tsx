@@ -3,7 +3,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 // ChevronDown is only used by the "Select Dropdown" mode (off): add it back here when turning it on
 import { Check, ChevronLeft, ChevronRight, Download, MapPin, MousePointer, X } from 'lucide-react-native';
-import { Button, C, Handle, Sheet } from '@/components/ui';
+import { Button, C, Sheet } from '@/components/ui';
 import { Gradient } from '@/components/Gradient';
 import { LoginGate } from '@/features/insights/LandInsightsSheet';
 import { fonts } from '@/lib/fonts';
@@ -47,11 +47,13 @@ export function DownloadPanel() {
   const [files, setFiles] = useState<FileKind[]>([]);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A map tap that found no plot (zoomed out too far, or outside the plot boundaries)
+  const [missed, setMissed] = useState(false);
 
   const reset = () => {
     setStep(1); setMode('map'); setPlot({ district: '', taluka: '', village: '', gut: '' });
     // setLists((l) => ({ ...l, talukas: [], villages: [], guts: [] }));   // "Select Dropdown" (off)
-    setFiles([]); setError(null); setProceeding(false); setDownloading(false);
+    setFiles([]); setError(null); setProceeding(false); setDownloading(false); setMissed(false);
     m.setSearchMarker(null);
   };
 
@@ -66,12 +68,12 @@ export function DownloadPanel() {
     return m.claimPress(async ({ point, lngLat }) => {
       const feats = await m.mapRef.current?.queryRenderedFeatures(point, { layers: ['all_features_fill'] }).catch(() => []);
       const f = feats?.[0];
-      if (!f) return;
+      if (!f) { setMissed(true); return; }
       const p = f.properties as Record<string, unknown>;
       const sel = { district: String(p.districts ?? '').trim(), taluka: String(p.talukas ?? '').trim(),
         village: String(p.villages ?? '').trim(), gut: String(p.guts ?? '').trim() };
-      if (!sel.district || !sel.taluka || !sel.village || !sel.gut) return;
-      setPlot(sel); setFiles([]);
+      if (!sel.district || !sel.taluka || !sel.village || !sel.gut) { setMissed(true); return; }
+      setMissed(false); setPlot(sel); setFiles([]);
       const c = bboxCenter(f.geometry) ?? lngLat;
       m.flyTo(c, 16, 1200);
       m.setSearchMarker({ coord: c, color: C.purple, title: `Gut ${sel.gut}`, subtitle: sel.village, pin: true });
@@ -146,23 +148,24 @@ export function DownloadPanel() {
   const upgrade = () => events.openPayment.emit();
 
   return (
-    <Sheet visible={open} onClose={close} bottom={0} backdrop={false} maxHeight="85%" zIndex={60} elevation={20}>
-      {/* Mobile header of the web panel: lavender bar, purple icon, step dots */}
-      <Handle />
+    <Sheet visible={open} onClose={close} bottom={0} backdrop={false} maxHeight="85%" zIndex={60} elevation={20}
+      style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#f3f4f6' }}>
+      {/* Gradient header, same look and size as the Measure Tool */}
       <View style={s.header}>
+        <Gradient />
         <View style={s.headLeft}>
           {step === 2 && isLoggedIn && (
-            <Pressable onPress={reset} hitSlop={10}><ChevronLeft size={18} color="#9ca3af" /></Pressable>
+            <Pressable onPress={reset} hitSlop={10}><ChevronLeft size={16} color="#fff" /></Pressable>
           )}
-          <Download size={18} color="#9333ea" />
+          <Download size={16} color="#fff" />
           <Text style={s.headTitle}>{step === 1 ? 'Export Land Data' : 'Choose Format'}</Text>
         </View>
         <View style={s.headRight}>
           <View style={s.dots}>
-            <View style={[s.dot, { backgroundColor: step === 1 ? '#a855f7' : '#e9d5ff' }]} />
-            <View style={[s.dot, { backgroundColor: step === 2 ? '#a855f7' : '#e9d5ff' }]} />
+            <View style={[s.dot, { backgroundColor: step === 1 ? '#fff' : 'rgba(255,255,255,0.4)' }]} />
+            <View style={[s.dot, { backgroundColor: step === 2 ? '#fff' : 'rgba(255,255,255,0.4)' }]} />
           </View>
-          <Pressable onPress={close} hitSlop={10} accessibilityLabel="Close"><X size={20} color="#9ca3af" /></Pressable>
+          <Pressable onPress={close} hitSlop={10} accessibilityLabel="Close"><X size={16} color="rgba(255,255,255,0.8)" strokeWidth={2.2} /></Pressable>
         </View>
       </View>
 
@@ -191,6 +194,9 @@ export function DownloadPanel() {
                 <Text style={s.mapHintTitle}>Click on any parcel on the map</Text>
                 <Text style={s.mapHintText}>The parcel will be selected automatically</Text>
               </View>
+            )}
+            {mode === 'map' && missed && (
+              <Text style={s.missed}>No plot found there. Zoom in until the red plot boundaries show, then tap inside one.</Text>
             )}
             {/* "Select Dropdown" mode (off):
             {mode === 'dropdown' && (
@@ -313,12 +319,13 @@ function Select({ label, value, options, onPick, disabled, loading }: {
 */
 
 const s = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, backgroundColor: '#f5f3ff' },
-  headLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  headTitle: { color: '#1f2937', fontSize: 14, fontFamily: fonts.bold },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, overflow: 'hidden' },
+  headLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headTitle: { color: '#fff', fontSize: 14, fontFamily: fonts.bold },
   headRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   dots: { flexDirection: 'row', gap: 4 },
   dot: { width: 8, height: 8, borderRadius: 4 },
+  missed: { fontSize: 12, color: '#dc2626', fontFamily: fonts.semibold, textAlign: 'center' },
   body: { padding: 16, gap: 12 },
   gate: { alignItems: 'center', gap: 8, paddingVertical: 16 },
   gateIcon: { width: 56, height: 56, borderRadius: 16, backgroundColor: '#faf5ff', alignItems: 'center', justifyContent: 'center' },

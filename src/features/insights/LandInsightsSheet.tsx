@@ -1,25 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Animated, Easing, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Animated, Easing, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as Clipboard from 'expo-clipboard';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
-import { Bookmark, Check, ChevronDown, Copy, Lightbulb, Share2, X } from 'lucide-react-native';
+import { Bookmark, ChevronDown, Landmark, Layers, Lightbulb, Share2, X } from 'lucide-react-native';
 import { C, Sheet } from '@/components/ui';
 import { Gradient } from '@/components/Gradient';
 import Svg, { Circle as SvgCircle, Path } from 'react-native-svg';
-import { defaultBookmarkName } from '@/lib/bookmarks';
 import { isLockError } from '@/lib/planRequest';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
 import type { Parcel } from '@/lib/types';
 import { useAuth } from '@/auth/AuthContext';
 import { useMapState } from '@/map/MapContext';
-import { ShareLocationCard } from '@/features/plot/ShareLocationCard';
+import { googleMapsLink } from '@/features/plot/ShareLocationCard';
 import { useSaveParcel } from '@/features/plot/useSaveParcel';
 import { ClassicOwners, ClassicRates, ClassicRisks, useZone } from './ClassicPanels';
 import { parcelInfo, pointGeometry, type Geometry, type ParcelInfo } from './requests';
-import { parseKml, type KmlFeature } from './kml';
+import { inDegrees, parseKml, type KmlFeature } from './kml';
 
 type DrawMode = 'point' | 'line' | 'polygon' | null;
 
@@ -33,17 +31,23 @@ export function LandInsightsSheet({ visible, onClose, onHeight }: {
   const m = useMapState();
   const insets = useSafeAreaInsets();
   const parcel = m.selectedParcel;
+  // Save / Share live in the header (icon buttons) and act directly — no name box or share card
+  const showActions = isLoggedIn && !!parcel;
 
   return (
-    <Sheet visible={visible} onClose={onClose} bottom={0} maxHeight="70%" backdrop={false} zIndex={60} elevation={20} onHeight={onHeight}>
-      <View style={s.handleWrap}><View style={s.handle} /></View>
-      {/* Mobile header of the web panel: light purple bar with a lightbulb outline */}
+    <Sheet visible={visible} onClose={onClose} bottom={0} maxHeight="70%" backdrop={false} zIndex={60} elevation={20} onHeight={onHeight}
+      style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#f3f4f6' }}>
+      {/* Gradient header, same look and size as the Measure Tool */}
       <View style={s.header}>
+        <Gradient />
         <View style={s.headLeft}>
-          <Lightbulb size={20} color="#374151" strokeWidth={2} />
+          <Lightbulb size={16} color="#fff" strokeWidth={2} />
           <Text style={s.headTitle}>Land Insights</Text>
         </View>
-        <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close"><X size={20} color="#4b5563" /></Pressable>
+        <View style={s.headRight}>
+          {showActions && <HeaderActions parcel={parcel!} />}
+          <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close" style={s.closeBtn}><X size={16} color="rgba(255,255,255,0.8)" strokeWidth={2.2} /></Pressable>
+        </View>
       </View>
       <ScrollView contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: 12 + insets.bottom, gap: 12 }} keyboardShouldPersistTaps="handled">
         {!isLoggedIn ? (
@@ -52,6 +56,29 @@ export function LandInsightsSheet({ visible, onClose, onHeight }: {
         ) : parcel ? <ParcelView parcel={parcel} /> : <ToolsView active={visible} />}
       </ScrollView>
     </Sheet>
+  );
+}
+
+/** Bookmark + Share icon buttons in the header.
+ *  Bookmark: one tap saves with the default name (village + gut), tap again removes it.
+ *  Share: the phone's share menu with the plot's Google Maps link. */
+function HeaderActions({ parcel }: { parcel: Parcel }) {
+  const { saved, saving, toggle } = useSaveParcel(parcel);
+  const share = () => {
+    const { lat, lng } = parcel.coordinates;
+    Share.share({ message: googleMapsLink(lat, lng), title: 'Plot location' }).catch(() => {});
+  };
+  return (
+    <>
+      <Pressable onPress={() => toggle()} disabled={saving} accessibilityLabel={saved ? 'Remove bookmark' : 'Save plot'}
+        style={({ pressed }) => [s.iconBtn, (saved || pressed) && s.iconBtnOn, saving && { opacity: 0.6 }]}>
+        <Bookmark size={16} color="#9333ea" fill={saved ? '#9333ea' : 'none'} strokeWidth={2} />
+      </Pressable>
+      <Pressable onPress={share} accessibilityLabel="Share location"
+        style={({ pressed }) => [s.iconBtn, pressed && s.iconBtnOn]}>
+        <Share2 size={16} color="#374151" strokeWidth={2} />
+      </Pressable>
+    </>
   );
 }
 
@@ -115,10 +142,48 @@ function ZoneCard({ geometry, onUpgrade }: { geometry: Geometry | null; onUpgrad
   );
 }
 
-function InsightBlocks({ info, geometry, zone = true }: { info: ParcelInfo | null; geometry: Geometry | null; zone?: boolean }) {
+/** Planning-authority card: an "Authority" label over the authority's full name from the DB
+ *  ("Pune Municipal Corporation"), or "Location" over the place when there is none, with a DP-layer toggle */
+function AuthorityCard({ info, geometry, mhAuthority, onUpgrade }: {
+  info: ParcelInfo | null; geometry: Geometry | null; mhAuthority?: Parcel['authority']; onUpgrade: () => void;
+}) {
+  const m = useMapState();
+  const { data, error } = useZone(geometry);
+  if (error && isLockError(error)) return null; // the ZoneCard below shows the lock
+  const zoneAuthority = data?.authority?.name ?? data?.authority ?? data?.planning_authority ?? null;
+  const authority: string | null = mhAuthority?.fullName || mhAuthority?.name
+    || (typeof zoneAuthority === 'string' && zoneAuthority) || null;
+  const label = authority ? 'Authority' : 'Location';
+  const value = authority
+    || [info?.villageEn || info?.village, info?.talukaEn || info?.taluka, info?.districtEn || info?.district].filter(Boolean).join(', ')
+    || 'Land Zone';
+  return (
+    <View style={s.auth}>
+      <Gradient from="#faf5ff" to="#fdf2f8" horizontal />
+      <View style={s.authTop}>
+        <View style={s.authIcon}><Gradient />
+          <Landmark size={22} color="#fff" strokeWidth={2} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={s.authLabel}>{label}</Text>
+          <Text style={s.authTitle} numberOfLines={2}>{value}</Text>
+        </View>
+        <Pressable onPress={() => m.setDpVisible(!m.dpVisible)} hitSlop={6} accessibilityLabel="Toggle DP layer"
+          style={({ pressed }) => [s.authLayers, (m.dpVisible || pressed) && { borderColor: '#d8b4fe' }]}>
+          <Layers size={16} color={m.dpVisible ? '#9333ea' : '#6b7280'} strokeWidth={2} />
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function InsightBlocks({ info, geometry, zone = true, mhAuthority }: {
+  info: ParcelInfo | null; geometry: Geometry | null; zone?: boolean; mhAuthority?: Parcel['authority'];
+}) {
   const upgrade = () => events.openPayment.emit();
   return (
     <View style={{ gap: 8 }}>
+      {zone && <AuthorityCard info={info} geometry={geometry} mhAuthority={mhAuthority} onUpgrade={upgrade} />}
       {zone && <ZoneCard geometry={geometry} onUpgrade={upgrade} />}
       {/* Old (Play Store) look inside the accordions; the Insights page keeps the new panels */}
       <Accordion title="Owner Info" icon="👤"><ClassicOwners info={info} onUpgrade={upgrade} /></Accordion>
@@ -128,64 +193,12 @@ function InsightBlocks({ info, geometry, zone = true }: { info: ParcelInfo | nul
   );
 }
 
+/** Selected plot: Authority card + accordions (Save / Share are the header buttons) */
 function ParcelView({ parcel }: { parcel: Parcel }) {
-  const { saved, saving, toggle } = useSaveParcel(parcel);
-  const [copied, setCopied] = useState(false);
-  const [share, setShare] = useState(false);
-  // Save asks for a name first (web: Bookmarks/BookmarkButton.jsx)
-  const [naming, setNaming] = useState(false);
-  const [name, setName] = useState('');
-  useEffect(() => setNaming(false), [parcel]);
-  const confirmSave = async () => { await toggle(name); setNaming(false); };
   const c = parcel.coordinates;
   const geometry = useMemo(() => pointGeometry(c.lng, c.lat), [c.lng, c.lat]);
   const info = useMemo(() => parcelInfo(parcel), [parcel]);
-  useEffect(() => setShare(false), [parcel]);
-
-  const copy = async () => {
-    await Clipboard.setStringAsync(`${c.lng.toFixed(6)}, ${c.lat.toFixed(6)}`);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
-
-  return (
-    <>
-      {naming ? (
-        <View style={s.nameBox}>
-          <TextInput value={name} onChangeText={setName} placeholder="Bookmark name" placeholderTextColor="#9ca3af"
-            autoFocus returnKeyType="done" onSubmitEditing={confirmSave} style={s.nameInput} />
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            <Pressable onPress={confirmSave} disabled={saving} style={[s.nameBtn, { backgroundColor: C.purple }, saving && { opacity: 0.6 }]}>
-              <Text style={[s.nameBtnText, { color: '#fff' }]}>{saving ? 'Saving...' : 'Save'}</Text>
-            </Pressable>
-            <Pressable onPress={() => setNaming(false)} disabled={saving} style={[s.nameBtn, s.nameCancel]}>
-              <Text style={[s.nameBtnText, { color: '#6b7280' }]}>Cancel</Text>
-            </Pressable>
-          </View>
-        </View>
-      ) : (
-        <Pressable onPress={() => { if (saved) toggle(); else { setName(defaultBookmarkName(parcel)); setNaming(true); } }}
-          disabled={saving} style={({ pressed }) => [s.save, saved && s.saveOn, pressed && !saved && s.savePressed, saving && { opacity: 0.6 }]}>
-          <Bookmark size={16} color={saved ? '#9333ea' : '#4b5563'} fill={saved ? '#9333ea' : 'none'} strokeWidth={2} />
-          <Text style={[s.saveText, saved && { color: '#9333ea' }]}>{saving ? 'Saving...' : saved ? 'Saved' : 'Save Plot'}</Text>
-        </Pressable>
-      )}
-
-      <View style={s.coordRow}>
-        <Pressable onPress={copy} style={s.coordBtn}>
-          <Text style={s.coord}>{c.lng.toFixed(6)}°, {c.lat.toFixed(6)}°</Text>
-          {copied ? <Check size={14} color="#22c55e" /> : <Copy size={14} color="#cbd5e1" />}
-        </Pressable>
-        <Pressable onPress={() => setShare(!share)} style={[s.shareBtn, share && s.shareOn]}>
-          <Share2 size={14} color={share ? '#9333ea' : '#475569'} />
-          <Text style={[s.shareText, share && { color: '#9333ea' }]}>Share</Text>
-        </Pressable>
-      </View>
-
-      {share &&<ShareLocationCard lat={c.lat} lng={c.lng} onClose={() => setShare(false)} />}
-      <InsightBlocks info={info} geometry={geometry} />
-    </>
-  );
+  return <InsightBlocks info={info} geometry={geometry} mhAuthority={parcel.authority} />;
 }
 
 const centerOf = (pts: [number, number][]): [number, number] => {
@@ -195,32 +208,42 @@ const centerOf = (pts: [number, number][]): [number, number] => {
 
 function ToolsView({ active }: { active: boolean }) {
   const m = useMapState();
-  const [tab, setTab] = useState<'kml' | 'draw'>('kml');
+  const [tab, setTab] = useState<'kml' | 'draw'>('draw');
   // KML
   const [kml, setKml] = useState<{ name: string; features: KmlFeature[] } | null>(null);
   const [kmlInfo, setKmlInfo] = useState<ParcelInfo | null>(null);
   const [kmlError, setKmlError] = useState<string | null>(null);
   // Draw
-  const [mode, setMode] = useState<DrawMode>(null);
+  const [mode, setMode] = useState<DrawMode>('point');
   const [pts, setPts] = useState<[number, number][]>([]);
   const [shape, setShape] = useState<{ type: Exclude<DrawMode, null>; pts: [number, number][] } | null>(null);
   const [drawInfo, setDrawInfo] = useState<ParcelInfo | null>(null);
+  // Maharashtra authority under the drawn point / shape centre, same source as a plot tap
+  const [drawAuthority, setDrawAuthority] = useState<Parcel['authority']>(null);
   const ptsRef = useRef(pts);
   ptsRef.current = pts;
   const modeRef = useRef(mode);
   modeRef.current = mode;
 
-  const infoAt = async (lngLat: [number, number]) => {
+  const parcelAtLngLat = async (lngLat: [number, number]) => {
     const point = await m.project(lngLat);
-    if (!point) return null;
-    const p = await m.parcelAt(point, lngLat);
+    return point ? m.parcelAt(point, lngLat) : null;
+  };
+  const infoAt = async (lngLat: [number, number]) => {
+    const p = await parcelAtLngLat(lngLat);
     return p?.gut ? parcelInfo(p) : null;
   };
+  // Draw: plot info and authority from one lookup
+  const drawLookup = async (lngLat: [number, number]) => {
+    const p = await parcelAtLngLat(lngLat);
+    setDrawInfo(p?.gut ? parcelInfo(p) : null);
+    setDrawAuthority(p?.authority ?? null);
+  };
 
-  // Clean up the map when the sheet closes
+  // Opens on Draw on Map with the point tool ready; cleans up the map when the sheet closes
   useEffect(() => {
-    if (active) return;
-    setMode(null); setPts([]); setShape(null); setDrawInfo(null);
+    if (active) { setTab('draw'); setMode('point'); return; }
+    setMode(null); setPts([]); setShape(null); setDrawInfo(null); setDrawAuthority(null);
     setKml(null); setKmlInfo(null);
     m.setOverlay('draw', null); m.setOverlay('kml', null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -232,7 +255,7 @@ function ToolsView({ active }: { active: boolean }) {
     return m.claimPress(async ({ lngLat }) => {
       if (modeRef.current === 'point') {
         setShape({ type: 'point', pts: [lngLat] });
-        setDrawInfo(await infoAt(lngLat));
+        await drawLookup(lngLat);
       } else {
         setPts((p) => [...p, lngLat]);
       }
@@ -255,7 +278,7 @@ function ToolsView({ active }: { active: boolean }) {
   }, [pts, shape, mode, tab]);
 
   const startMode = (next: DrawMode) => {
-    setPts([]); setShape(null); setDrawInfo(null);
+    setPts([]); setShape(null); setDrawInfo(null); setDrawAuthority(null);
     setKml(null); setKmlInfo(null); m.setOverlay('kml', null);
     setMode(next);
   };
@@ -266,7 +289,7 @@ function ToolsView({ active }: { active: boolean }) {
     if (mode === 'polygon' && p.length < 3) return;
     setShape({ type: mode!, pts: p });
     setMode(null); setPts([]);
-    setDrawInfo(await infoAt(centerOf(p)));
+    await drawLookup(centerOf(p));
   };
 
   const drawGeometry: Geometry | null = useMemo(() => {
@@ -291,7 +314,8 @@ function ToolsView({ active }: { active: boolean }) {
       const text = await new File(asset.uri).text();
       const { features } = parseKml(text);
       if (!features.length) { setKmlError('No points or polygons found in this KML'); return; }
-      setShape(null); setDrawInfo(null); setMode(null); setPts([]);
+      if (!features.every(inDegrees)) { setKmlError("This KML doesn't use latitude/longitude"); return; }
+      setShape(null); setDrawInfo(null); setDrawAuthority(null); setMode(null); setPts([]);
       setKml({ name: asset.name, features });
       setKmlInfo(null);
       const all = features.flatMap((f) => (f.type === 'point' ? [[f.lng, f.lat] as [number, number]] : f.coords));
@@ -316,7 +340,7 @@ function ToolsView({ active }: { active: boolean }) {
     <>
       {/* web: ProKMLPanel tab switch — grey track, white active tab with purple text */}
       <View style={s.tabs}>
-        {([['kml', '📂 Upload KML'], ['draw', '🗺️ Draw on Map']] as const).map(([id, label]) => (
+        {([['draw', '🗺️ Draw on Map'], ['kml', '📂 Upload KML']] as const).map(([id, label]) => (
           <Pressable key={id} onPress={() => { setTab(id); if (id === 'draw' && !mode && !shape) startMode('point'); if (id === 'kml') startMode(null); }}
             style={[s.tab, tab === id && s.tabOn]}>
             <Text style={[s.tabText, tab === id && { color: '#a21caf' }]}>{label}</Text>
@@ -376,7 +400,7 @@ function ToolsView({ active }: { active: boolean }) {
           {shape && (
             <>
               <Text style={s.label}>Drawn Shape Data</Text>
-              <InsightBlocks info={drawInfo} geometry={drawGeometry} />
+              <InsightBlocks info={drawInfo} geometry={drawGeometry} mhAuthority={drawAuthority} />
             </>
           )}
           {!shape && <Text style={s.hint}>Select a draw tool above to begin</Text>}
@@ -458,15 +482,19 @@ const s = StyleSheet.create({
   gateBtnText: { fontSize: 14, fontFamily: fonts.bold, color: '#fff' },
   remove: { width: 20, height: 20, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   blink: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#a855f7' },
-  handleWrap: { alignItems: 'center', paddingVertical: 8 },
-  handle: { width: 48, height: 6, borderRadius: 3, backgroundColor: '#d1d5db' },
-  // The web header's border-b falls back to the text colour (Tailwind v4), hence the dark line
-  header: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12,
-    backgroundColor: '#faf5ff', borderBottomWidth: 1, borderBottomColor: '#111827',
-  },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, overflow: 'hidden' },
   headLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  headTitle: { fontSize: 18, fontFamily: fonts.bold, color: '#111827' },
+  headRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  iconBtn: { width: 28, height: 28, borderRadius: 8, borderWidth: 1, borderColor: '#e9d5ff', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  iconBtnOn: { backgroundColor: '#faf5ff', borderColor: '#c084fc' },
+  closeBtn: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
+  auth: { borderWidth: 1, borderColor: '#f3e8ff', borderRadius: 16, padding: 14, gap: 12, overflow: 'hidden' },
+  authTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  authIcon: { width: 44, height: 44, borderRadius: 12, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  authTitle: { fontSize: 14, lineHeight: 19, fontFamily: fonts.bold, color: '#111827' },
+  authLabel: { fontSize: 12, fontFamily: fonts.regular, color: '#6b7280', marginBottom: 1 },
+  authLayers: { width: 34, height: 34, borderRadius: 17, borderWidth: 1, borderColor: '#f3e8ff', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  headTitle: { color: '#fff', fontSize: 14, fontFamily: fonts.bold },
   gate: { alignItems: 'center', gap: 16, paddingVertical: 32, paddingHorizontal: 16 },
   gateIcon: { width: 64, height: 64, borderRadius: 16, backgroundColor: '#faf5ff', alignItems: 'center', justifyContent: 'center' },
   gateTitle: { fontSize: 14, fontFamily: fonts.semibold, color: '#334155' },
@@ -481,12 +509,6 @@ const s = StyleSheet.create({
   savePressed: { borderColor: '#d8b4fe', backgroundColor: '#faf5ff' },
   saveOn: { backgroundColor: '#faf5ff', borderColor: '#e9d5ff' },
   saveText: { fontSize: 14, fontFamily: fonts.bold, color: '#4b5563' },
-  nameBox: { gap: 8, padding: 8, borderRadius: 12, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#f9fafb' },
-  nameInput: { height: 38, paddingHorizontal: 8, borderRadius: 8, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#fff', fontSize: 14, color: '#111827', fontFamily: fonts.regular },
-  nameBtn: { flex: 1, paddingVertical: 7, borderRadius: 8, alignItems: 'center' },
-  nameCancel: { borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#fff' },
-  nameBtnText: { fontSize: 12, fontFamily: fonts.bold },
-  coordRow: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: '#f1f5f9', borderRadius: 12, paddingRight: 8, backgroundColor: '#fcfaff' },
   zone: { borderWidth: 1, borderColor: '#f1f5f9', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: '#fcfaff' },
   zoneHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
   zoneLabel: { fontSize: 10, fontFamily: fonts.bold, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 2 },
@@ -499,8 +521,6 @@ const s = StyleSheet.create({
   zoneUpgradeText: { fontSize: 10, fontFamily: fonts.bold, color: '#fff' },
   zoneLoading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12 },
   zoneLoadingText: { fontSize: 12, color: '#9ca3af', fontFamily: fonts.regular },
-  coordBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 12, paddingVertical: 10 },
-  coord: { flex: 1, fontSize: 12, fontFamily: 'monospace', color: '#475569' },
   shareBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 28, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: '#e2e8f0', backgroundColor: '#fff' },
   shareOn: { borderColor: '#c084fc', backgroundColor: '#faf5ff' },
   shareText: { fontSize: 12, fontFamily: fonts.bold, color: '#475569' },

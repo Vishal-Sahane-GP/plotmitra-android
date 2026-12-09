@@ -21,11 +21,13 @@ export function PaymentModal({ visible, onClose }: { visible: boolean; onClose: 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  // Plan just paid for: shown until (and even if never) the refreshed profile arrives
+  const [bought, setBought] = useState<Plan | null>(null);
   const [checkout, setCheckout] = useState<RazorpayOptions | null>(null);
   const active = isPlanActive(user);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (visible) { setSelected(proOf(cycle)); setError(null); setSuccess(false); setLoading(false); } }, [visible]);
+  useEffect(() => { if (visible) { setSelected(proOf(cycle)); setError(null); setSuccess(false); setBought(null); setLoading(false); } }, [visible]);
 
   const plans = [...PLANS[cycle].filter((p) => p.isPro), ...PLANS[cycle].filter((p) => !p.isPro)].map((p) =>
     p.name === 'Free' || (user?.plan_name === 'Basic' && p.name === 'Basic') ? { ...p, disabled: true } : p);
@@ -63,6 +65,7 @@ export function PaymentModal({ visible, onClose }: { visible: boolean; onClose: 
     }
     try {
       await api('/payments/verify-payment', { body: r.data });
+      setBought(selected);
       setSuccess(true);
       refreshUser();
     } catch {
@@ -74,7 +77,10 @@ export function PaymentModal({ visible, onClose }: { visible: boolean; onClose: 
 
   const close = () => { if (!loading || success) onClose(); };
   const showActive = (active && user?.plan_name === 'Pro') || success;
-  const activeFeatures = PLANS.monthly.find((p) => p.name === (user?.plan_name === 'Basic' ? 'Basic' : 'Pro'))?.features ?? [];
+  const shownPlan = bought?.name ?? user?.plan_name;
+  // After paying, the saved date belongs to the old plan until the server sends the new one
+  const shownExpiry = !bought || (active && user?.plan_name === bought.name) ? user?.expires_at : null;
+  const activeFeatures = PLANS.monthly.find((p) => p.name === (shownPlan === 'Basic' ? 'Basic' : 'Pro'))?.features ?? [];
 
   return (
     <>
@@ -86,18 +92,18 @@ export function PaymentModal({ visible, onClose }: { visible: boolean; onClose: 
             <View style={s.header}>
               <Gradient />
               <SwingingCrown />
-              <Text style={s.title}>{active ? 'Your Plan' : 'Choose Your Plan'}</Text>
-              <Text style={s.sub}>{active ? 'Your subscription is active' : 'Unlock the full power of PlotMitra'}</Text>
+              <Text style={s.title}>{active || success ? 'Your Plan' : 'Choose Your Plan'}</Text>
+              <Text style={s.sub}>{active || success ? 'Your subscription is active' : 'Unlock the full power of PlotMitra'}</Text>
             </View>
 
-            {showActive && user ? (
+            {showActive ? (
               <ScrollView contentContainerStyle={{ padding: 24, gap: 16 }}>
                 <View style={s.activeBox}>
-                  <Text style={{ fontSize: 24, marginBottom: 4 }}>{user.plan_name === 'Basic' ? '⚡' : '👑'}</Text>
-                  <Text style={s.activeName}>{user.plan_name} Plan</Text>
-                  {!!user.expires_at && (
+                  <Text style={{ fontSize: 24, marginBottom: 4 }}>{shownPlan === 'Basic' ? '⚡' : '👑'}</Text>
+                  <Text style={s.activeName}>{shownPlan} Plan</Text>
+                  {!!shownExpiry && (
                     <Text style={s.activeUntil}>
-                      Active until {new Date(user.expires_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}
+                      Active until {new Date(shownExpiry).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}
                     </Text>
                   )}
                   <View style={s.activeBadge}><View style={s.activeDot} /><Text style={s.activeBadgeText}>Active</Text></View>

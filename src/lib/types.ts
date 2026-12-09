@@ -12,6 +12,8 @@ export type Parcel = {
   coordinates: LngLatObj;
   zone?: string;
   area?: string;
+  /** Planning authority under the tap (maharashtra_authorities, or the authority table row, e.g. PMR) */
+  authority?: { name: string | null; fullName: string | null; category: string | null; district: string | null } | null;
 };
 
 export const parcelPlace = (p: Parcel | null) =>

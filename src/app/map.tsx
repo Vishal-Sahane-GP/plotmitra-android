@@ -34,6 +34,8 @@ import { acceptConsent, flushConsent, getConsent } from '@/lib/consentApi';
 // Height of the "Gut …, Village · Get report" popup above the plot dot (card + tip + 12dp offset)
 const POPUP_ABOVE_DOT = 70;
 
+export { ErrorScreen as ErrorBoundary } from '@/components/ErrorScreen';
+
 export default function MapScreen() {
   const insets = useSafeAreaInsets();
   const { isLoggedIn, showWelcome, user } = useAuth();
@@ -77,7 +79,7 @@ export default function MapScreen() {
   const isProUser = user?.plan_name === 'Pro';
   useEffect(() => {
     if (!isProUser) return;
-    (['redlineBlueline', 'congestedArea', 'hillStation', 'todZones', 'riverMh', 'waterbody'] as const).forEach((k) => m.setLayer(k, true));
+    (['redlineBlueline', 'congestedArea', 'hillStation', 'todZones', 'riverMh', 'waterbody', 'authorities'] as const).forEach((k) => m.setLayer(k, true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isProUser]);
 
@@ -278,10 +280,12 @@ export default function MapScreen() {
       <PlotMap showUserLocation={showUser} onReport={onReport} />
       {/* The web app's page starts below the status bar, which sits on a white strip */}
       <View pointerEvents="none" style={[s.statusStrip, { height: insets.top }]} />
-      <CompareSlider top={searchTop + 56} bottom={navH} />
+      <CompareSlider top={searchTop + 56} bottom={navH} showUserLocation={showUser} />
 
       <View style={[s.search, { top: searchTop }]}>
-        <PlacesSearch onMenu={toggleAccount} onSelect={(p) => { setDpSheet(false); m.goToPlace(p); }} />
+        <PlacesSearch onMenu={toggleAccount} onSelect={(p) => { setDpSheet(false); m.goToPlace(p); }}
+          // ✕ in the search bar also removes the searched place's card (not the Download panel's purple pin)
+          onClear={() => { if (m.searchMarker && !m.searchMarker.pin) m.setSearchMarker(null); }} />
       </View>
 
       <MapControls top={insets.top} bottom={insets.bottom} onChat={openChat} onToolToggle={toggleTool} onSatellite={openSatellite}

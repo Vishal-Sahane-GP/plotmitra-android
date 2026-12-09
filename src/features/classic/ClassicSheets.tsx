@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react-native';
+import { Bookmark as BookmarkIcon, Check, ChevronDown, ChevronLeft, ChevronRight, Layers, X } from 'lucide-react-native';
 import { Sheet } from '@/components/ui';
 import { Gradient } from '@/components/Gradient';
 import { useAuth } from '@/auth/AuthContext';
@@ -20,14 +20,15 @@ import { LoginGate } from '@/features/insights/LandInsightsSheet';
 // "Development Plans" (DP Layers tab), "My Profile" (☰ in the search bar) and "My Bookmarks" (bookmark button).
 
 /** Shared shell: dimmed backdrop, white sheet up to 82% high, grey handle, light purple title bar */
-function ClassicSheet({ visible, title, onClose, children }: { visible: boolean; title: string; onClose: () => void; children: ReactNode }) {
+function ClassicSheet({ visible, title, icon, onClose, children }: { visible: boolean; title: string; icon?: ReactNode; onClose: () => void; children: ReactNode }) {
   const insets = useSafeAreaInsets();
   return (
-    <Sheet visible={visible} onClose={onClose} bottom={0} maxHeight="82%" zIndex={60} elevation={26} style={{ borderTopLeftRadius: 24, borderTopRightRadius: 24 }}>
-      <View style={s.handleWrap}><View style={s.handle} /></View>
+    <Sheet visible={visible} onClose={onClose} bottom={0} maxHeight="82%" zIndex={60} elevation={26} style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#f3f4f6' }}>
+      {/* Gradient header, same look and size as the Measure Tool */}
       <View style={s.header}>
-        <Text style={s.title}>{title}</Text>
-        <Pressable onPress={onClose} hitSlop={8} style={s.close} accessibilityLabel="Close"><X size={20} color="#4b5563" strokeWidth={2} /></Pressable>
+        <Gradient />
+        <View style={s.headLeft}>{icon}<Text style={s.title}>{title}</Text></View>
+        <Pressable onPress={onClose} hitSlop={8} style={s.close} accessibilityLabel="Close"><X size={16} color="rgba(255,255,255,0.8)" strokeWidth={2.2} /></Pressable>
       </View>
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 8 }} keyboardShouldPersistTaps="handled">
         {children}
@@ -68,6 +69,7 @@ const OVERLAY_ROWS: { key: keyof LayerVisibility; name: string; colors: string[]
   { key: 'todZones', name: 'TOD Zones', colors: ['#f43f5e'] },
   { key: 'riverMh', name: 'River MH', colors: ['#42A5F5'] },
   { key: 'waterbody', name: 'Water Body', colors: ['#00897B'] },
+  { key: 'authorities', name: 'Maharashtra Authorities', colors: ['#7b2cbf'] },
 ];
 
 /** Redline Blueline shows two separate squares, the rest one */
@@ -96,7 +98,7 @@ export function ClassicDpSheet({ visible, onClose }: { visible: boolean; onClose
   );
 
   return (
-    <ClassicSheet visible={visible} title="Development Plans" onClose={onClose}>
+    <ClassicSheet visible={visible} title="Development Plans" icon={<Layers size={16} color="#fff" />} onClose={onClose}>
       <View style={{ padding: 20, gap: 8 }}>
         {row('DP Layers', m.dpVisible, m.setDpVisible, undefined, true)}
         {row('Regional Plan', m.visibility.rp, (v) => m.setLayer('rp', v), <Swatch colors={['#4ade80', '#60a5fa']} />)}
@@ -378,19 +380,14 @@ export function ClassicBookmarksSheet({ visible, onClose, onSelect }: { visible:
     );
   }
 
-  return <ClassicSheet visible={visible} title="My Bookmarks" onClose={onClose}>{body}</ClassicSheet>;
+  return <ClassicSheet visible={visible} title="My Bookmarks" icon={<BookmarkIcon size={16} color="#fff" />} onClose={onClose}>{body}</ClassicSheet>;
 }
 
 const s = StyleSheet.create({
-  handleWrap: { alignItems: 'center', paddingTop: 12, paddingBottom: 4 },
-  handle: { width: 40, height: 4, borderRadius: 2, backgroundColor: '#d1d5db' },
-  // web: border-b falls back to the text colour (Tailwind v4)
-  header: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 8,
-    backgroundColor: '#faf5ff', borderBottomWidth: 1, borderBottomColor: '#111827',
-  },
-  title: { fontSize: 18, fontFamily: fonts.bold, color: '#111827' },
-  close: { padding: 8, borderRadius: 999 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, overflow: 'hidden' },
+  headLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  title: { color: '#fff', fontSize: 14, fontFamily: fonts.bold },
+  close: { borderRadius: 999 },
 
   checkbox: { width: 16, height: 16, borderRadius: 3, borderWidth: 1.5, borderColor: '#9ca3af', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
   layerRow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 16, borderRadius: 12, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#fff' },
