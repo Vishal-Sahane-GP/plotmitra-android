@@ -60,3 +60,8 @@ Desktop.ini
 
 # Claude Code settings (not part of the app)
 .claude/
+
+# Signing keys and EAS local credentials (never commit)
+keystore/
+*.keystore
+credentials.json

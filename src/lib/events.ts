@@ -19,6 +19,7 @@ export const events = {
   success: channel<void>(),   // a "good moment": report downloaded, plot saved…
   openLogin: channel<void>(),
   openPayment: channel<void>(),
+  mapTap: channel<void>(),    // any tap on the map (the search bar closes its result list)
 };
 
 export const openFeedback = (detail: FeedbackOpen = {}) => events.openFeedback.emit(detail);

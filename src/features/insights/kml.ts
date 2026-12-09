@@ -15,6 +15,10 @@ const parseCoords = (text: string): [number, number][] =>
   text.trim().split(/\s+/).map((c) => c.split(',').map(Number)).filter((c) => c.length >= 2 && !isNaN(c[0]) && !isNaN(c[1]))
     .map((c) => [c[0], c[1]] as [number, number]);
 
+// Survey files can hold metres (UTM) instead of degrees; the native map crashes on a latitude beyond ±90
+export const inDegrees = (f: KmlFeature) =>
+  (f.type === 'point' ? [[f.lng, f.lat]] : f.coords).every(([lng, lat]) => Math.abs(lng) <= 180 && Math.abs(lat) <= 90);
+
 export function parseKml(xml: string) {
   const features: KmlFeature[] = [];
   const attributes: Record<string, string> = {};

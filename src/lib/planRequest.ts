@@ -1,7 +1,8 @@
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { getValidAccessToken, refreshAccessToken } from './api';
 import { notifySuccess } from './events';
+import { kv } from './kv';
 
 /** Error codes the panels show: lock card for the first two, a plain message otherwise. */
 export type PlanErrorCode = 'REQUIRES_PLAN' | 'FREE_TRIAL_EXPIRED' | 'DOWNLOAD_FAILED' | string;
@@ -75,4 +76,76 @@ export async function saveAndShare(content: Uint8Array | string, filename: strin
   }
   notifySuccess();
   return file.uri;
+}
+
+// ── Get report flow (map popup): save to the user's folder instead of opening the share sheet ──
+
+/** POSTs `body` and returns the response bytes; `signal` cancels the request. Throws a PlanErrorCode. */
+export async function fetchFileBytes(url: string, body: unknown, signal?: AbortSignal) {
+  const res = await planFetch(url, { method: 'POST', body: JSON.stringify(body), signal });
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/** Writes the file into the app's cache folder (used for Share, and for Open when no folder was picked) */
+export async function writeCacheFile(content: Uint8Array, filename: string) {
+  const file = new File(Paths.cache, safeName(filename));
+  if (file.exists) file.delete();
+  file.create();
+  await file.write(content);
+  return file;
+}
+
+const REPORTS_FOLDER_KEY = 'reports_folder_uri';
+
+function savedFolder(): Directory | null {
+  const uri = kv.get(REPORTS_FOLDER_KEY);
+  if (!uri) return null;
+  try {
+    const dir = new Directory(uri);
+    return dir.exists ? dir : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Readable name of a picked folder, from its Android tree URI:
+ * content://…/tree/primary%3ADownload%2FPlotMitra → "Download/PlotMitra"
+ */
+export function folderLabel(uri: string) {
+  const path = decodeURIComponent(uri).match(/\/tree\/[^:/]*:([^/]*)/)?.[1];
+  return path || 'your folder';
+}
+
+export type SavedFile = { file: File; folder: string };
+
+async function writeInto(dir: Directory, content: Uint8Array, filename: string, mimeType: string): Promise<SavedFile> {
+  const file = dir.createFile(safeName(filename), mimeType);
+  await file.write(content);
+  return { file, folder: folderLabel(dir.uri) };
+}
+
+/**
+ * Saves into the folder the user picked before (the choice and its permission are kept across
+ * restarts). Null when no folder is chosen yet, or it was deleted / is no longer allowed —
+ * then the app asks again (pickFolderAndSave).
+ */
+export async function saveToSavedFolder(content: Uint8Array, filename: string, mimeType: string): Promise<SavedFile | null> {
+  const known = savedFolder();
+  if (!known) return null;
+  try {
+    return await writeInto(known, content, filename, mimeType);
+  } catch {
+    kv.remove(REPORTS_FOLDER_KEY);
+    return null;
+  }
+}
+
+/** Opens Android's folder picker, remembers the choice and saves the file there. Null if cancelled. */
+export async function pickFolderAndSave(content: Uint8Array, filename: string, mimeType: string): Promise<SavedFile | null> {
+  let picked: Directory;
+  try { picked = await Directory.pickDirectoryAsync(); } catch { return null; }
+  if (!picked?.uri) return null;
+  kv.set(REPORTS_FOLDER_KEY, picked.uri);
+  return writeInto(picked, content, filename, mimeType);
 }

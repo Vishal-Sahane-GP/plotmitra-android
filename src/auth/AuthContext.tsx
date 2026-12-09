@@ -5,6 +5,9 @@ import { clearAuth, clearWelcomeSeen, getCurrentAccessToken, markWelcomeSeen, is
 import { clearBookmarkCache, prefetchBookmarks } from '@/lib/bookmarks';
 import { clearRequestCache } from '@/lib/useCachedRequest';
 import { hydrateKv } from '@/lib/kv';
+import { clearSession, loadSession } from '@/lib/session';
+import { analytics } from '@/lib/analytics';
+import { clearConsentPending } from '@/lib/consentApi';
 
 type AuthState = {
   ready: boolean;          // startup checks finished
@@ -37,6 +40,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionExpiredHandler(() => {
       clearBookmarkCache();
       clearRequestCache();
+      clearSession();
       clearWelcomeSeen();
       setIsLoggedIn(false);
       setUser(null);
@@ -44,7 +48,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     (async () => {
       try {
-        await hydrateKv().catch(() => {});
+        // Map snapshot is read here too, so the map mounts (after `ready`) already where the user left it
+        await Promise.all([hydrateKv().catch(() => {}), loadSession()]);
         const tokens = await loadTokens();
         const exp = tokens ? tokenExpiry(tokens.access) : null;
         const dead = !tokens || (!tokens.refresh && (!exp || exp * 1000 < Date.now()));
@@ -54,10 +59,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           refreshUser();
           prefetchBookmarks();
         } else {
+          // Only a login that is really gone forgets the map; offline renewal failures keep it
+          if (!tokens || dead) clearSession();
           setShowWelcome(tokens ? true : !(await isWelcomeSeen()));
         }
       } catch {
         // storage failed: start logged out instead of hanging on the splash
+        clearSession();
         setShowWelcome(true);
       } finally {
         setReady(true);
@@ -65,6 +73,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })();
     return () => setSessionExpiredHandler(null);
   }, [refreshUser]);
+
+  // Analytics visit + heartbeat while logged in (the backend only accepts them with a token)
+  useEffect(() => {
+    if (isLoggedIn) analytics.startSession();
+    else analytics.endSession();
+  }, [isLoggedIn]);
 
   // Renew the access token a minute before it expires, so map tiles keep loading
   useEffect(() => {
@@ -103,6 +117,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await clearAuth();
     clearBookmarkCache();
     clearRequestCache();
+    clearSession();
+    // A Terms acceptance still waiting to be sent belonged to this login
+    clearConsentPending();
     await clearWelcomeSeen();
     setIsLoggedIn(false);
     setUser(null);

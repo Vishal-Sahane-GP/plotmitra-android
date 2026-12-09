@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
-import { Send } from 'lucide-react-native';
-import { Button, C, Handle, Sheet, SheetHeader } from '@/components/ui';
+import { Animated, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type ScrollViewInstance } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
+import { MessageCircle, X } from 'lucide-react-native';
+import { Sheet } from '@/components/ui';
+import { Gradient } from '@/components/Gradient';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
 import { getValidAccessToken } from '@/lib/api';
@@ -10,16 +13,23 @@ import type { Parcel } from '@/lib/types';
 import { useAuth } from '@/auth/AuthContext';
 import { gatherParcelContext } from './chatContext';
 
+// plotmitrafront Chat/ChatPanel.jsx inside the mobile "Land Assistant" bottom sheet (MobileInterface.jsx)
+
 const CHAT_URL = 'https://plotmitra.geopulsea.com/api/api/chat';
 const SUGGESTIONS = ['Ready Reckoner Rate', 'Affected layers', 'Owner info', 'Area'];
 type Msg = { from: 'user' | 'bot'; text: string };
 
 export function ChatSheet({ visible, onClose, parcel }: { visible: boolean; onClose: () => void; parcel: Parcel | null }) {
+  const insets = useSafeAreaInsets();
   return (
-    <Sheet visible={visible} onClose={onClose} height="62%" zIndex={60} backdrop={false}>
-      <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
-        <Handle />
-        <SheetHeader title="Land Assistant" onClose={onClose} />
+    <Sheet visible={visible} onClose={onClose} bottom={0} height="55%" zIndex={60} elevation={20} backdrop={false}
+      style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#f3f4f6' }}>
+      <KeyboardAvoidingView behavior="padding" style={{ flex: 1, paddingBottom: insets.bottom }}>
+        <View style={s.header}>
+          <Gradient />
+          <View style={s.headLeft}><MessageCircle size={16} color="#fff" /><Text style={s.title}>Land Assistant</Text></View>
+          <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close"><X size={16} color="rgba(255,255,255,0.8)" strokeWidth={2.2} /></Pressable>
+        </View>
         <Chat parcel={parcel} onClose={onClose} />
       </KeyboardAvoidingView>
     </Sheet>
@@ -83,24 +93,30 @@ function Chat({ parcel, onClose }: { parcel: Parcel | null; onClose: () => void 
     return (
       <ScrollView contentContainerStyle={s.gate}>
         <View style={s.crown}><Text style={{ fontSize: 30 }}>👑</Text></View>
-        <Text style={s.gateTitle}>Unlock the Land Assistant</Text>
-        <Text style={s.gateText}>
-          {isLoggedIn ? 'Upgrade to Pro to chat about any parcel’s data.' : 'Login and upgrade to Pro to chat about any parcel’s data.'}
-        </Text>
-        {['Ask about ready reckoner rates', 'Check affected zones instantly', 'Get owner & area answers'].map((t) => (
-          <Text key={t} style={s.tick}>✓  {t}</Text>
-        ))}
-        <Button label={isLoggedIn ? 'Upgrade to Pro 👑' : 'Login to Continue'} color={C.purple} style={{ paddingHorizontal: 24, marginTop: 4 }}
-          onPress={() => { onClose(); (isLoggedIn ? events.openPayment : events.openLogin).emit(); }} />
+        <View style={{ alignItems: 'center' }}>
+          <Text style={s.gateTitle}>Unlock the Land Assistant</Text>
+          <Text style={s.gateText}>
+            {isLoggedIn ? 'Upgrade to Pro to chat about any parcel’s data.' : 'Login and upgrade to Pro to chat about any parcel’s data.'}
+          </Text>
+        </View>
+        <View style={{ gap: 6 }}>
+          {['Ask about ready reckoner rates', 'Check affected zones instantly', 'Get owner & area answers'].map((t) => (
+            <View key={t} style={s.tickRow}><Text style={s.tickMark}>✓</Text><Text style={s.tick}>{t}</Text></View>
+          ))}
+        </View>
+        <Pressable style={s.gateBtn} onPress={() => { onClose(); (isLoggedIn ? events.openPayment : events.openLogin).emit(); }}>
+          <Gradient />
+          <Text style={s.gateBtnText}>{isLoggedIn ? 'Upgrade to Pro 👑' : 'Login to Continue'}</Text>
+        </Pressable>
       </ScrollView>
     );
   }
 
   return (
     <View style={{ flex: 1 }}>
-      <View style={{ paddingHorizontal: 12, paddingTop: 10 }}>
+      <View style={{ paddingHorizontal: 12, paddingTop: 12, paddingBottom: 4 }}>
         <View style={[s.chip, parcel ? s.chipOn : s.chipOff]}>
-          <View style={[s.chipDot, { backgroundColor: parcel ? C.purple : '#fb923c' }]} />
+          <View style={[s.chipDot, { backgroundColor: parcel ? '#a855f7' : '#fb923c' }]} />
           <Text style={[s.chipText, { color: parcel ? '#7e22ce' : '#c2410c' }]} numberOfLines={1}>
             {place ?? 'No parcel selected — tap one on the map'}
           </Text>
@@ -110,14 +126,16 @@ function Chat({ parcel, onClose }: { parcel: Parcel | null; onClose: () => void 
         onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })}>
         {messages.map((m, i) => (
           <View key={i} style={[s.bubble, m.from === 'user' ? s.user : s.bot]}>
+            {m.from === 'user' && <Gradient />}
             <Text style={[s.msg, m.from === 'user' && { color: '#fff' }]}>{m.text}</Text>
           </View>
         ))}
-        {typing && <View style={[s.bubble, s.bot]}><Text style={s.msg}>• • •</Text></View>}
+        {typing && <TypingDots />}
       </ScrollView>
       <View style={s.suggest}>
         {SUGGESTIONS.map((t) => (
-          <Pressable key={t} onPress={() => send(t)} disabled={typing} style={[s.sugg, typing && { opacity: 0.5 }]}>
+          <Pressable key={t} onPress={() => send(t)} disabled={typing}
+            style={({ pressed }) => [s.sugg, typing && { opacity: 0.5 }, pressed && { borderColor: '#d8b4fe', backgroundColor: '#faf5ff' }]}>
             <Text style={s.suggText}>{t}</Text>
           </Pressable>
         ))}
@@ -127,32 +145,65 @@ function Chat({ parcel, onClose }: { parcel: Parcel | null; onClose: () => void 
           placeholder={parcel ? 'Ask about this parcel…' : 'Ask me anything…'} placeholderTextColor="#9ca3af" style={s.input} />
         <Pressable onPress={() => send()} disabled={typing || !input.trim()}
           style={[s.send, (typing || !input.trim()) && { opacity: 0.5 }]} accessibilityLabel="Send">
-          <Send size={16} color="#fff" />
+          <Gradient />
+          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+            <Path d="M5 12h14M13 6l6 6-6 6" stroke="#fff" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+          </Svg>
         </Pressable>
       </View>
     </View>
   );
 }
 
+/** Three grey dots fading in turn */
+function TypingDots() {
+  const [dots] = useState(() => [0, 1, 2].map(() => new Animated.Value(0)));
+  useEffect(() => {
+    const loops = dots.map((v, i) => Animated.loop(Animated.sequence([
+      Animated.delay(i * 200),
+      Animated.timing(v, { toValue: 1, duration: 500, useNativeDriver: true }),
+      Animated.timing(v, { toValue: 0, duration: 500, useNativeDriver: true }),
+      Animated.delay((2 - i) * 200),
+    ])));
+    loops.forEach((l) => l.start());
+    return () => loops.forEach((l) => l.stop());
+  }, [dots]);
+  return (
+    <View style={[s.bubble, s.bot, { flexDirection: 'row', gap: 4, paddingVertical: 10 }]}>
+      {dots.map((v, i) => (
+        <Animated.View key={i} style={[s.typingDot, { opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1] }) }]} />
+      ))}
+    </View>
+  );
+}
+
 const s = StyleSheet.create({
-  gate: { alignItems: 'center', gap: 8, padding: 24 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, overflow: 'hidden' },
+  headLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  title: { color: '#fff', fontSize: 14, fontFamily: fonts.bold },
+  gate: { alignItems: 'center', gap: 16, paddingVertical: 32, paddingHorizontal: 20 },
   crown: { width: 64, height: 64, borderRadius: 16, backgroundColor: '#fefce8', alignItems: 'center', justifyContent: 'center' },
   gateTitle: { fontSize: 14, fontFamily: fonts.semibold, color: '#334155' },
-  gateText: { fontSize: 12, color: '#94a3b8', textAlign: 'center', fontFamily: fonts.regular },
+  gateText: { fontSize: 12, color: '#94a3b8', textAlign: 'center', fontFamily: fonts.regular, marginTop: 4 },
+  tickRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  tickMark: { fontSize: 12, color: '#22c55e', fontFamily: fonts.regular },
   tick: { fontSize: 12, color: '#4b5563', fontFamily: fonts.regular },
+  gateBtn: { overflow: 'hidden', borderRadius: 12, paddingHorizontal: 24, paddingVertical: 10, marginTop: 4, elevation: 6 },
+  gateBtnText: { fontSize: 14, fontFamily: fonts.bold, color: '#fff' },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 12, borderWidth: 1 },
   chipOn: { backgroundColor: '#faf5ff', borderColor: '#f3e8ff' },
   chipOff: { backgroundColor: '#fff7ed', borderColor: '#ffedd5' },
   chipDot: { width: 8, height: 8, borderRadius: 4 },
   chipText: { flex: 1, fontSize: 12, fontFamily: fonts.semibold },
-  bubble: { maxWidth: '85%', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16 },
-  user: { alignSelf: 'flex-end', backgroundColor: C.purple, borderBottomRightRadius: 4 },
-  bot: { alignSelf: 'flex-start', backgroundColor: '#f3f4f6', borderBottomLeftRadius: 4 },
-  msg: { fontSize: 13, lineHeight: 18, color: '#1f2937', fontFamily: fonts.regular },
+  bubble: { maxWidth: '85%', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 16, overflow: 'hidden' },
+  user: { alignSelf: 'flex-end', borderBottomRightRadius: 6 },
+  bot: { alignSelf: 'flex-start', backgroundColor: '#f3f4f6', borderBottomLeftRadius: 6 },
+  msg: { fontSize: 13, lineHeight: 17, color: '#1f2937', fontFamily: fonts.regular },
+  typingDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#9ca3af' },
   suggest: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 12, paddingBottom: 8 },
-  sugg: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#fff' },
+  sugg: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#fff' },
   suggText: { fontSize: 11.5, color: '#4b5563', fontFamily: fonts.regular },
   inputRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#f3f4f6' },
-  input: { flex: 1, height: 40, paddingHorizontal: 16, borderRadius: 20, borderWidth: 1, borderColor: '#e5e7eb', fontSize: 14, color: C.dark, fontFamily: fonts.regular },
-  send: { width: 40, height: 40, borderRadius: 20, backgroundColor: C.purple, alignItems: 'center', justifyContent: 'center' },
+  input: { flex: 1, height: 38, paddingHorizontal: 16, borderRadius: 999, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#fff', fontSize: 14, color: '#111827', fontFamily: fonts.regular, paddingVertical: 0 },
+  send: { width: 36, height: 36, borderRadius: 18, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
 });

@@ -8,7 +8,8 @@ export type ElevPoint = { distance: number; elevation: number };   // distance i
 const fmtDist = (m: number) => (m < 1000 ? `${m.toFixed(0)} m` : `${(m / 1000).toFixed(2)} km`);
 
 /** Area chart of an elevation profile; drag a finger across it to scrub */
-export function ElevationChart({ data, height = 180, onScrub }: {
+// Same look as the web app's Recharts AreaChart (h-48, grid both ways, ~6 ticks per axis)
+export function ElevationChart({ data, height = 192, onScrub }: {
   data: ElevPoint[]; height?: number; onScrub?: (index: number | null) => void;
 }) {
   const [width, setWidth] = useState(0);
@@ -26,8 +27,8 @@ export function ElevationChart({ data, height = 180, onScrub }: {
 
   const line = data.map((d, i) => `${i ? 'L' : 'M'}${x(d.distance).toFixed(1)},${y(d.elevation).toFixed(1)}`).join(' ');
   const area = data.length ? `${line} L${x(maxD)},${pad.t + h} L${x(0)},${pad.t + h} Z` : '';
-  const yTicks = Array.from({ length: 5 }, (_, i) => yMin + ((yMax - yMin) * i) / 4);
-  const xTicks = Array.from({ length: 5 }, (_, i) => (maxD * i) / 4);
+  const yTicks = Array.from({ length: 6 }, (_, i) => yMin + ((yMax - yMin) * i) / 5);
+  const xTicks = Array.from({ length: 6 }, (_, i) => (maxD * i) / 5);
 
   const scrub = (px: number) => {
     if (!data.length || w <= 0) return;
@@ -64,6 +65,9 @@ export function ElevationChart({ data, height = 180, onScrub }: {
           {yTicks.map((t) => (
             <Line key={`y${t}`} x1={pad.l} x2={pad.l + w} y1={y(t)} y2={y(t)} stroke="rgba(0,0,0,0.08)" />
           ))}
+          {xTicks.map((t, i) => (
+            <Line key={`x${i}`} x1={x(t)} x2={x(t)} y1={pad.t} y2={pad.t + h} stroke="rgba(0,0,0,0.08)" />
+          ))}
           {yTicks.map((t) => (
             <SvgText key={`yl${t}`} x={pad.l - 4} y={y(t) + 3} fontSize={9} fill="#6b7280" textAnchor="end">{Math.round(t)}</SvgText>
           ))}
@@ -73,11 +77,11 @@ export function ElevationChart({ data, height = 180, onScrub }: {
           ))}
           <Path d={area} fill="url(#elev)" />
           <Path d={line} stroke="#ec4899" strokeWidth={2} fill="none" />
-          {data.map((d, i) => <Circle key={i} cx={x(d.distance)} cy={y(d.elevation)} r={2.5} fill="#ec4899" />)}
+          {data.map((d, i) => <Circle key={i} cx={x(d.distance)} cy={y(d.elevation)} r={3} fill="#ec4899" />)}
           {a && (
             <>
               <Line x1={x(a.distance)} x2={x(a.distance)} y1={pad.t} y2={pad.t + h} stroke="#ec4899" strokeWidth={1} />
-              <Circle cx={x(a.distance)} cy={y(a.elevation)} r={7} fill="#fbbf24" stroke="#fff" strokeWidth={2} />
+              <Circle cx={x(a.distance)} cy={y(a.elevation)} r={8} fill="#fbbf24" stroke="#fff" strokeWidth={2} />
             </>
           )}
         </Svg>
@@ -93,7 +97,7 @@ export function ElevationChart({ data, height = 180, onScrub }: {
 }
 
 const s = StyleSheet.create({
-  tip: { position: 'absolute', top: 0, width: 110, backgroundColor: 'rgba(255,255,255,0.95)', borderRadius: 8, borderWidth: 1, borderColor: '#fbcfe8', paddingHorizontal: 8, paddingVertical: 4 },
+  tip: { position: 'absolute', top: 0, width: 118, backgroundColor: 'rgba(255,255,255,0.9)', borderRadius: 8, borderWidth: 1, borderColor: '#fbcfe8', paddingHorizontal: 12, paddingVertical: 4, elevation: 4 },
   tipTop: { fontSize: 10, fontFamily: fonts.bold, color: '#db2777' },
   tipBottom: { fontSize: 10, color: '#374151', fontFamily: fonts.regular },
 });

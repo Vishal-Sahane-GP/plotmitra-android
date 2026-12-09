@@ -50,6 +50,10 @@ export const OVERLAY_KEYS: (keyof LayerVisibility)[] = [
   'redlineBlueline', 'congestedArea', 'hillStation', 'todZones', 'riverMh', 'waterbody', 'authorities',
 ];
 
+// Maharashtra Authorities outline colour by category (addLayers.js)
+const AUTHORITIES_COLOR: any = ['match', ['get', 'category'],
+  'Municipal Corporation', '#7b2cbf', 'Municipal Council', '#d6336c', 'Nagar Panchayat', '#fab005', '#cccccc'];
+
 type Spec = {
   id: string;
   type: 'fill' | 'line' | 'symbol' | 'raster' | 'circle';
@@ -85,8 +89,6 @@ const RP_FILL_OPACITY: any = ['match', ['get', 'ZONE'],
   'Public Semi Public', 0.79, 'Special Economic Zone', 0.82,
   'Transportation', 0.81, 'Hill Station', 0, 'Hill_Top_Hill_Slope', 0, 0.65];
 
-const AUTH_COLOR: any = ['match', ['get', 'category'],
-  'Municipal Corporation', '#7b2cbf', 'Municipal Council', '#d6336c', 'Nagar Panchayat', '#fab005', '#cccccc'];
 
 /** Vector sources in render order. `group` decides which visibility flag controls each layer. */
 export type VectorSourceDef = {
@@ -129,7 +131,8 @@ export const ADMIN_SOURCES: VectorSourceDef[] = [
   {
     id: 'all_features_source', path: 'all_features', minzoom: 14, maxzoom: 20,
     layers: [
-      { id: 'all_features_fill', type: 'fill', 'source-layer': 'all_features', minzoom: 15, group: 'always',
+      // Invisible, only read on tap: starts at the outlines' zoom (14) so every red plot drawn can be tapped
+      { id: 'all_features_fill', type: 'fill', 'source-layer': 'all_features', minzoom: 14, group: 'always',
         paint: { 'fill-color': '#000', 'fill-opacity': 0 } },
       { id: 'all_features_outline', type: 'line', 'source-layer': 'all_features', minzoom: 14, group: 'allFeatures',
         paint: { 'line-color': '#FF4242', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.8, 10, 1.5, 15, 1.5, 18, 1], 'line-opacity': 1 } },
@@ -210,10 +213,20 @@ export const OVERLAY_SOURCES: VectorSourceDef[] = [
   {
     id: 'authorities_source', path: 'maharashtra_authorities', minzoom: 10, maxzoom: 22,
     layers: [
-      { id: 'authorities', type: 'fill', 'source-layer': 'maharashtra_authorities', minzoom: 10, group: 'authorities',
-        paint: { 'fill-color': AUTH_COLOR, 'fill-opacity': 0 } },
+      // Invisible fill always on, so Land Insights can read the authority; the switch controls the outline
+      { id: 'authorities', type: 'fill', 'source-layer': 'maharashtra_authorities', minzoom: 10, group: 'always',
+        paint: { 'fill-color': AUTHORITIES_COLOR, 'fill-opacity': 0 } },
       { id: 'authorities_outline', type: 'line', 'source-layer': 'maharashtra_authorities', minzoom: 10, group: 'authorities',
-        paint: { 'line-color': AUTH_COLOR, 'line-width': 2, 'line-opacity': 1 } },
+        paint: { 'line-color': AUTHORITIES_COLOR, 'line-width': 2, 'line-opacity': 1 } },
+    ],
+  },
+  // Planning authorities (bpmc.public.authority: PMC, PCMC, PMR, camp). Invisible, only read on tap so a
+  // plot in the PMR row shows its DB values. Always on (nothing is drawn).
+  {
+    id: 'authority_source', path: 'authority', minzoom: 8, maxzoom: 22,
+    layers: [
+      { id: 'authority_fill', type: 'fill', 'source-layer': 'authority', minzoom: 8, group: 'always',
+        paint: { 'fill-color': '#000', 'fill-opacity': 0 } },
     ],
   },
   // Drawn last so it sits on top (web moves it to the top after adding)
