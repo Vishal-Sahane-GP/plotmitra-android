@@ -41,13 +41,21 @@ export function useCachedRequest<T>(key: string | null, fn: () => Promise<T>) {
     return { ...hit, loading: !!key && !hit };
   });
 
+  // Another key: cached data or "loading" in the same render (no extra render from an effect)
+  const [lastKey, setLastKey] = useState(key);
+  if (key !== lastKey) {
+    setLastKey(key);
+    const hit = key ? getFresh(key) : undefined;
+    setState({ ...hit, loading: !!key && !hit });
+  }
+
   useEffect(() => {
-    if (!key) { setState({ loading: false }); return; }
-    const hit = getFresh(key);
-    if (hit) { setState({ ...hit, loading: false }); return; }
+    if (!key) return;
     let alive = true;
-    setState({ loading: true });
-    let p = inflight.get(key);
+    const hit = getFresh(key);
+    // Already shown from the cache → nothing to change (returning prev skips the re-render). Still
+    // resolved here in case the cache filled between the render and this effect.
+    let p: Promise<Entry> | undefined = hit ? Promise.resolve(hit) : inflight.get(key);
     if (!p) {
       p = fn().then(
         (data) => { put(key, data); return { data } as Entry; },
@@ -55,7 +63,9 @@ export function useCachedRequest<T>(key: string | null, fn: () => Promise<T>) {
       ).finally(() => { inflight.delete(key); });
       inflight.set(key, p);
     }
-    p.then((entry) => { if (alive) setState({ ...entry, loading: false }); });
+    p.then((entry) => {
+      if (alive) setState((prev) => (hit && !prev.loading ? prev : { ...entry, loading: false }));
+    });
     return () => { alive = false; };
     // fn is recreated each render; the key identifies the request
     // eslint-disable-next-line react-hooks/exhaustive-deps

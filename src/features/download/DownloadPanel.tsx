@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 // ChevronDown is only used by the "Select Dropdown" mode (off): add it back here when turning it on
-import { Check, ChevronLeft, ChevronRight, Download, MapPin, MousePointer, X } from 'lucide-react-native';
-import { Button, C, Sheet } from '@/components/ui';
-import { Gradient } from '@/components/Gradient';
+import { ChevronLeft, ChevronRight, MapPin, MousePointer2, MousePointerClick, X } from 'lucide-react-native';
+import Svg, { Path } from 'react-native-svg';
+import { Handle, Sheet } from '@/components/ui';
 import { LoginGate } from '@/features/insights/LandInsightsSheet';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
@@ -12,6 +12,9 @@ import { errorCode } from '@/lib/planRequest';
 import { useAuth } from '@/auth/AuthContext';
 import { useMapState } from '@/map/MapContext';
 import { downloadPlotFile, FILE_TYPES, type FileKind } from '@/features/plot/usePlotDownload';
+
+const BLUE = '#0b4aa2';
+const MUTED = '#6b7380';
 
 const LOOKUP = 'https://plotmitra.geopulsea.com/api/api/features/lookup';
 type Plot = { district: string; taluka: string; village: string; gut: string };
@@ -49,24 +52,41 @@ export function DownloadPanel() {
   const [error, setError] = useState<string | null>(null);
   // A map tap that found no plot (zoomed out too far, or outside the plot boundaries)
   const [missed, setMissed] = useState(false);
+  // Panel height, to place the map label just above it
+  const [sheetH, setSheetH] = useState(0);
 
-  const reset = () => {
+  // The panel's own state back to the start
+  const resetPanel = () => {
     setStep(1); setMode('map'); setPlot({ district: '', taluka: '', village: '', gut: '' });
     // setLists((l) => ({ ...l, talukas: [], villages: [], guts: [] }));   // "Select Dropdown" (off)
     setFiles([]); setError(null); setProceeding(false); setDownloading(false); setMissed(false);
-    m.setSearchMarker(null);
   };
+  // The map: remove the selected plot's highlight and the search marker
+  const clearMap = () => {
+    m.setSearchMarker(null);
+    m.setHighlightPlot(null);
+  };
+  // Back button: both
+  const reset = () => { resetPanel(); clearMap(); };
 
+  // On close, reset the panel in the same render (no extra render from an effect)
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (!open) resetPanel();
+  }
+  // On close, clear the map (it belongs to the map screen, so it stays in an effect)
   useEffect(() => {
-    if (!open) reset();
+    if (!open) clearMap();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // Select from map: tap a plot
+  // Select from map: a tap picks the plot (blue outline + dot on the map, "… selected" in the panel);
+  // "Proceed to Export" then opens step 2. Another tap picks another plot. (PlotMitra Prototype v2)
   useEffect(() => {
     if (!open || mode !== 'map' || !isLoggedIn || step !== 1) return;
     return m.claimPress(async ({ point, lngLat }) => {
-      const feats = await m.mapRef.current?.queryRenderedFeatures(point, { layers: ['all_features_fill'] }).catch(() => []);
+      const feats = await m.queryAt(point, ['all_features_fill']);
       const f = feats?.[0];
       if (!f) { setMissed(true); return; }
       const p = f.properties as Record<string, unknown>;
@@ -76,8 +96,7 @@ export function DownloadPanel() {
       setMissed(false); setPlot(sel); setFiles([]);
       const c = bboxCenter(f.geometry) ?? lngLat;
       m.flyTo(c, 16, 1200);
-      m.setSearchMarker({ coord: c, color: C.purple, title: `Gut ${sel.gut}`, subtitle: sel.village, pin: true });
-      setStep(2);
+      m.setHighlightPlot({ guts: p.guts, villages: p.villages, talukas: p.talukas, districts: p.districts, coord: c });
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, mode, isLoggedIn, step]);
@@ -118,13 +137,15 @@ export function DownloadPanel() {
   const canProceed = !!(plot.district && plot.taluka && plot.village && plot.gut);
   const proceed = async () => {
     if (!canProceed) return;
+    // Picked on the map: the map is already there
+    if (mode === 'map') { setStep(2); return; }
     setProceeding(true);
     try {
       const geo = await lookup({ ...plot });
       const c = bboxCenter(geo?.features?.[0]?.geometry);
       if (c) {
         m.flyTo(c, 16, 1800);
-        m.setSearchMarker({ coord: c, color: C.purple, title: `Gut ${plot.gut}`, subtitle: plot.village, pin: true });
+        m.setSearchMarker({ coord: c, color: BLUE, title: `Gut ${plot.gut}`, subtitle: plot.village, pin: true });
       }
     } catch { /* still allow export */ }
     setProceeding(false);
@@ -147,25 +168,37 @@ export function DownloadPanel() {
   const close = () => m.setTool('none');
   const upgrade = () => events.openPayment.emit();
 
+  // "Tap a parcel to select it" on the map, above the panel, in both steps (design screenshots)
+  const showMapLabel = open && isLoggedIn && mode === 'map';
+
   return (
-    <Sheet visible={open} onClose={close} bottom={0} backdrop={false} maxHeight="85%" zIndex={60} elevation={20}
-      style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#f3f4f6' }}>
-      {/* Gradient header, same look and size as the Measure Tool */}
+    <>
+      {showMapLabel && sheetH > 0 && (
+        <View pointerEvents="none" style={[s.mapLabelWrap, { bottom: sheetH + 14 }]}>
+          <Text style={s.mapLabel}>Tap a parcel to select it</Text>
+        </View>
+      )}
+    <Sheet visible={open} onClose={close} bottom={0} backdrop={false} maxHeight="85%" zIndex={60} elevation={20} onHeight={setSheetH}
+      style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#eef0f3', backgroundColor: '#fff' }}>
+      {/* White header with step dots (PlotMitra Prototype v2) */}
+      <Handle />
       <View style={s.header}>
-        <Gradient />
         <View style={s.headLeft}>
           {step === 2 && isLoggedIn && (
-            <Pressable onPress={reset} hitSlop={10}><ChevronLeft size={16} color="#fff" /></Pressable>
+            <Pressable onPress={reset} hitSlop={10} accessibilityLabel="Back"><ChevronLeft size={18} color={MUTED} /></Pressable>
           )}
-          <Download size={16} color="#fff" />
+          {/* Same download drawing as the nav bar's Download tab (design) */}
+          <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
+            <Path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" stroke={BLUE} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+          </Svg>
           <Text style={s.headTitle}>{step === 1 ? 'Export Land Data' : 'Choose Format'}</Text>
         </View>
         <View style={s.headRight}>
           <View style={s.dots}>
-            <View style={[s.dot, { backgroundColor: step === 1 ? '#fff' : 'rgba(255,255,255,0.4)' }]} />
-            <View style={[s.dot, { backgroundColor: step === 2 ? '#fff' : 'rgba(255,255,255,0.4)' }]} />
+            <View style={[s.dot, { backgroundColor: step === 1 ? BLUE : '#cfdcf0' }]} />
+            <View style={[s.dot, { backgroundColor: step === 2 ? BLUE : '#cfdcf0' }]} />
           </View>
-          <Pressable onPress={close} hitSlop={10} accessibilityLabel="Close"><X size={16} color="rgba(255,255,255,0.8)" strokeWidth={2.2} /></Pressable>
+          <Pressable onPress={close} hitSlop={10} accessibilityLabel="Close"><X size={18} color={MUTED} strokeWidth={2.2} /></Pressable>
         </View>
       </View>
 
@@ -175,24 +208,21 @@ export function DownloadPanel() {
             onLogin={() => { close(); events.openLogin.emit(); }} />
         ) : step === 1 ? (
           <>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              {/* "Select Dropdown" button hidden: ['dropdown', 'Select Dropdown', ChevronDown] */}
-              {([['map', 'Select from Map', MousePointer]] as const).map(([id, label, Icon]) => {
-                const active = mode === id;
-                return (
-                  <Pressable key={id} onPress={() => setMode(id)} style={[s.mode, active && s.modeActive]}>
-                    {active && <Gradient />}
-                    <Icon size={14} color={active ? '#fff' : '#6b7280'} />
-                    <Text style={[s.modeText, active && { color: '#fff' }]}>{label}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            {/* "Select Dropdown" button hidden: ['dropdown', 'Select Dropdown', ChevronDown] */}
+            {([['map', 'Select from Map', MousePointerClick]] as const).map(([id, label, Icon]) => {
+              const active = mode === id;
+              return (
+                <Pressable key={id} onPress={() => setMode(id)} style={[s.mode, active && s.modeActive]}>
+                  <Icon size={14} color={active ? '#fff' : MUTED} />
+                  <Text style={[s.modeText, active && { color: '#fff' }]}>{label}</Text>
+                </Pressable>
+              );
+            })}
             {mode === 'map' && (
               <View style={s.mapHint}>
-                <MousePointer size={32} color="#c084fc" />
-                <Text style={s.mapHintTitle}>Click on any parcel on the map</Text>
-                <Text style={s.mapHintText}>The parcel will be selected automatically</Text>
+                <MousePointer2 size={30} color="#5b84c4" />
+                <Text style={s.mapHintTitle}>{canProceed ? `Gut ${plot.gut}, ${plot.village} selected` : 'Click on any parcel on the map'}</Text>
+                <Text style={s.mapHintText}>{canProceed ? 'Tap Proceed to choose formats' : 'The parcel will be selected automatically'}</Text>
               </View>
             )}
             {mode === 'map' && missed && (
@@ -209,11 +239,10 @@ export function DownloadPanel() {
             )} */}
             {(() => {
               const live = canProceed && !proceeding;
-              const fg = live ? '#fff' : '#9ca3af';
+              const fg = live ? '#fff' : '#9aa1ab';
               return (
                 <Pressable onPress={proceed} disabled={!live}
-                  style={({ pressed }) => [s.dlBtn, { backgroundColor: live ? 'transparent' : '#f3f4f6' }, pressed && { transform: [{ scale: 0.97 }] }]}>
-                  {live && <Gradient />}
+                  style={({ pressed }) => [s.dlBtn, { backgroundColor: live ? BLUE : '#f1f3f6' }, pressed && { transform: [{ scale: 0.97 }] }]}>
                   {proceeding && <ActivityIndicator size="small" color={fg} />}
                   <Text style={[s.dlText, { color: fg }]}>{proceeding ? 'Flying to location...' : 'Proceed to Export'}</Text>
                   {!proceeding && <ChevronRight size={16} color={fg} />}
@@ -224,54 +253,51 @@ export function DownloadPanel() {
         ) : (
           <>
             <View style={s.summary}>
-              <MapPin size={14} color={C.purple} />
+              <MapPin size={14} color={BLUE} />
               <Text style={s.summaryText} numberOfLines={1}>
-                <Text style={{ fontFamily: fonts.semibold }}>{plot.village}</Text>
-                <Text style={{ color: '#9ca3af' }}> · {plot.taluka} · {plot.district}</Text>
-                <Text style={{ color: C.purple, fontFamily: fonts.bold }}> · Gut {plot.gut}</Text>
+                <Text style={{ fontFamily: fonts.semibold, color: '#14181f' }}>{plot.village}</Text>
+                <Text style={{ color: '#9aa1ab' }}> · {plot.taluka} · {plot.district}</Text>
+                <Text style={{ color: BLUE, fontFamily: fonts.bold }}> · Gut {plot.gut}</Text>
               </Text>
             </View>
             <Text style={s.formatLabel}>Select File Format</Text>
-            <View style={{ flexDirection: 'row', gap: 4, marginTop: -6 }}>
+            <View style={{ flexDirection: 'row', gap: 6, marginTop: -6 }}>
               {(Object.keys(FILE_TYPES) as FileKind[]).map((k) => {
                 const on = files.includes(k);
                 return (
                   <Pressable key={k} onPress={() => setFiles((f) => (on ? f.filter((x) => x !== k) : [...f, k]))}
                     style={[s.file, on && s.fileOn]}>
-                    <View style={[s.check, on && { borderColor: 'transparent' }]}>
-                      {on && <Gradient />}
-                      {on && <Check size={10} color="#fff" strokeWidth={3} />}
-                    </View>
-                    <Text style={[s.fileText, on && { color: '#7e22ce' }]}>{FILE_TYPES[k].label}</Text>
+                    {/* Design: a solid blue square when ticked */}
+                    <View style={[s.check, on && { backgroundColor: BLUE, borderColor: BLUE }]} />
+                    <Text style={[s.fileText, on && { color: BLUE }]}>{FILE_TYPES[k].label}</Text>
                   </Pressable>
                 );
               })}
             </View>
             {(error === 'FREE_TRIAL_EXPIRED' || error === 'REQUIRES_PLAN') && (
-              <View style={s.errBox}>
-                <Text style={{ fontSize: 22 }}>👑</Text>
-                <Text style={s.gateTitle}>{error === 'FREE_TRIAL_EXPIRED' ? 'Free Trial Ended' : 'Premium Feature'}</Text>
-                <Text style={s.gateText}>
-                  {error === 'FREE_TRIAL_EXPIRED' ? "You've used your 5 free downloads. Upgrade to continue." : 'Upgrade to Basic plan to download land data'}
-                </Text>
-                <Button label="Upgrade Plan 👑" color="#d97706" style={{ alignSelf: 'stretch', height: 42 }} onPress={upgrade} />
+              <View style={s.locked}>
+                <Text style={s.lockedTitle}>Unlock downloads</Text>
+                <Text style={s.lockedText}>PDF, KML and DP PDF for this plot</Text>
+                <Pressable onPress={upgrade} style={({ pressed }) => [s.upgradeBtn, pressed && { opacity: 0.9 }]}>
+                  <Text style={s.upgradeText}>Upgrade to Basic</Text>
+                </Pressable>
               </View>
             )}
             {error === 'DOWNLOAD_FAILED' && (
-              <View style={[s.errBox, { backgroundColor: '#fef2f2', borderColor: '#fee2e2' }]}>
-                <Text style={s.gateTitle}>⚠️ Download Failed</Text>
-                <Text style={s.gateText}>Something went wrong. Please try again.</Text>
+              <View style={s.failBox}>
+                <Text style={s.failTitle}>Download failed</Text>
+                <Text style={s.lockedText}>Something went wrong. Please try again.</Text>
               </View>
             )}
-            {/* Grey while nothing is selected or downloading (web: bg-gray-100 text-gray-400) */}
+            {/* Grey while nothing is selected or downloading, then brand blue */}
             {(() => {
               const live = files.length > 0 && !downloading;
-              const fg = live ? '#fff' : '#9ca3af';
+              const fg = live ? '#fff' : '#9aa1ab';
               return (
                 <Pressable onPress={exportAll} disabled={!live}
-                  style={({ pressed }) => [s.dlBtn, { backgroundColor: live ? 'transparent' : '#f3f4f6' }, pressed && { transform: [{ scale: 0.97 }] }]}>
-                  {live && <Gradient />}
-                  {downloading ? <ActivityIndicator size="small" color={fg} /> : <Download size={16} color={fg} />}
+                  style={({ pressed }) => [s.dlBtn, { backgroundColor: live ? BLUE : '#f1f3f6' }, pressed && { transform: [{ scale: 0.97 }] }]}>
+                  {/* Text only (design); the spinner still shows while downloading */}
+                  {downloading && <ActivityIndicator size="small" color={fg} />}
                   <Text style={[s.dlText, { color: fg }]}>
                     {downloading ? 'Downloading...' : `Download Selected (${files.length})`}
                   </Text>
@@ -282,6 +308,7 @@ export function DownloadPanel() {
         )}
       </ScrollView>
     </Sheet>
+    </>
   );
 }
 
@@ -319,25 +346,29 @@ function Select({ label, value, options, onPick, disabled, loading }: {
 */
 
 const s = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, overflow: 'hidden' },
+  header: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 2, paddingBottom: 10,
+    borderBottomWidth: 1, borderBottomColor: '#eef0f3',
+  },
   headLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  headTitle: { color: '#fff', fontSize: 14, fontFamily: fonts.bold },
-  headRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  headTitle: { color: '#14181f', fontSize: 16, fontFamily: fonts.bold },
+  headRight: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   dots: { flexDirection: 'row', gap: 4 },
-  dot: { width: 8, height: 8, borderRadius: 4 },
+  dot: { width: 7, height: 7, borderRadius: 4 },
   missed: { fontSize: 12, color: '#dc2626', fontFamily: fonts.semibold, textAlign: 'center' },
-  body: { padding: 16, gap: 12 },
-  gate: { alignItems: 'center', gap: 8, paddingVertical: 16 },
-  gateIcon: { width: 56, height: 56, borderRadius: 16, backgroundColor: '#faf5ff', alignItems: 'center', justifyContent: 'center' },
-  gateTitle: { fontSize: 14, fontFamily: fonts.semibold, color: '#334155' },
-  gateText: { fontSize: 12, color: '#94a3b8', textAlign: 'center', fontFamily: fonts.regular },
-  tick: { fontSize: 12, color: '#4b5563', fontFamily: fonts.regular },
-  mode: { overflow: 'hidden', flex: 1, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', paddingVertical: 9, borderRadius: 12, borderWidth: 2, borderColor: '#e5e7eb' },
-  modeActive: { borderColor: 'transparent' },
-  modeText: { fontSize: 12, fontFamily: fonts.semibold, color: '#6b7280' },
-  mapHint: { alignItems: 'center', gap: 8, paddingVertical: 32, borderRadius: 12, borderWidth: 2, borderStyle: 'dashed', borderColor: '#e9d5ff', backgroundColor: '#faf5ff' },
-  mapHintTitle: { fontSize: 14, fontFamily: fonts.semibold, color: '#7e22ce' },
-  mapHintText: { fontSize: 12, color: '#c084fc', fontFamily: fonts.regular },
+  body: { padding: 14, gap: 12 },
+  mode: { flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', paddingVertical: 11, borderRadius: 10, borderWidth: 1, borderColor: '#e6e9ee' },
+  modeActive: { backgroundColor: BLUE, borderColor: BLUE },
+  modeText: { fontSize: 13, fontFamily: fonts.semibold, color: MUTED },
+  mapHint: { alignItems: 'center', gap: 6, paddingVertical: 28, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#cfdcf0', backgroundColor: '#f1f6fd' },
+  mapHintTitle: { fontSize: 14, fontFamily: fonts.semibold, color: BLUE, textAlign: 'center', marginTop: 4 },
+  mapHintText: { fontSize: 12, color: '#6b93cf', fontFamily: fonts.regular, textAlign: 'center' },
+  // "Tap a parcel to select it" on the map (same style as the Measure tool's map label)
+  mapLabelWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 59, elevation: 19 },
+  mapLabel: {
+    fontSize: 11, fontFamily: 'monospace', fontWeight: '500', color: '#4b5a45', backgroundColor: 'rgba(255,255,255,0.75)',
+    paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, overflow: 'hidden', textAlign: 'center',
+  },
   dropdown: {
     position: 'absolute', top: '100%', left: 0, right: 0, marginTop: 4, maxHeight: 180, backgroundColor: '#fff',
     borderRadius: 12, borderWidth: 1, borderColor: '#f3f4f6', elevation: 12, overflow: 'hidden',
@@ -347,14 +378,20 @@ const s = StyleSheet.create({
   optionText: { fontSize: 14, color: '#374151', fontFamily: fonts.regular },
   select: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 46, paddingHorizontal: 12, borderRadius: 12, borderWidth: 2, borderColor: '#e5e7eb', backgroundColor: '#fff' },
   selectText: { flex: 1, fontSize: 14, color: '#1f2937', fontFamily: fonts.semibold },
-  summary: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, backgroundColor: 'rgba(168,85,247,0.06)', borderWidth: 1, borderColor: 'rgba(168,85,247,0.15)' },
-  summaryText: { flex: 1, fontSize: 12, color: '#4b5563', fontFamily: fonts.regular },
-  formatLabel: { fontSize: 10, fontFamily: fonts.bold, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 1 },
-  file: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, borderWidth: 2, borderColor: '#e5e7eb', backgroundColor: '#f9fafb' },
-  fileOn: { borderColor: C.purple, backgroundColor: 'rgba(168,85,247,0.06)' },
-  check: { overflow: 'hidden', width: 14, height: 14, borderRadius: 4, borderWidth: 2, borderColor: '#d1d5db', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
-  fileText: { fontSize: 12, fontFamily: fonts.semibold, color: '#4b5563' },
-  dlBtn: { overflow: 'hidden', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12, borderRadius: 12 },
+  summary: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 11, backgroundColor: '#f1f6fd', borderWidth: 1, borderColor: '#cfdcf0' },
+  summaryText: { flex: 1, fontSize: 13, color: '#4a5260', fontFamily: fonts.regular },
+  formatLabel: { fontSize: 10, fontFamily: fonts.bold, color: '#9aa1ab', textTransform: 'uppercase', letterSpacing: 0.8 },
+  file: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10, borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#f5f6f8' },
+  fileOn: { borderColor: BLUE, backgroundColor: 'rgba(11,74,162,0.06)' },
+  check: { width: 14, height: 14, borderRadius: 3, borderWidth: 1.5, borderColor: '#d9dde3', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  fileText: { fontSize: 12, fontFamily: fonts.semibold, color: '#4a5260' },
+  dlBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12, borderRadius: 10 },
   dlText: { fontSize: 14, fontFamily: fonts.bold },
-  errBox: { alignItems: 'center', gap: 8, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: '#fef3c7', backgroundColor: '#fffbeb' },
+  locked: { alignItems: 'center', paddingVertical: 18, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#f7f9fc' },
+  lockedTitle: { fontSize: 15, fontFamily: fonts.bold, color: '#14181f' },
+  lockedText: { fontSize: 12, color: MUTED, fontFamily: fonts.regular, marginTop: 4, textAlign: 'center' },
+  upgradeBtn: { marginTop: 12, backgroundColor: '#e3262d', borderRadius: 10, paddingHorizontal: 26, paddingVertical: 10 },
+  upgradeText: { fontSize: 14, fontFamily: fonts.bold, color: '#fff' },
+  failBox: { alignItems: 'center', paddingVertical: 14, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#fdf3f3' },
+  failTitle: { fontSize: 14, fontFamily: fonts.semibold, color: '#c01010' },
 });

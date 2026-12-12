@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
-import { BlurTargetView } from 'expo-blur';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/auth/AuthContext';
-import { events } from '@/lib/events';
+import { events, type CheckArea } from '@/lib/events';
+import { useToast } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
 import { saveUserLocation } from '@/lib/userLocation';
 import { takeRestoredSheets, updateSession } from '@/lib/session';
 import type { Bookmark } from '@/lib/bookmarks';
 import { PlotMap } from '@/map/PlotMap';
 import { useMapState, type Tool } from '@/map/MapContext';
-import { PlacesSearch } from '@/features/search/PlacesSearch';
+import { PlacesSearch, type GutResult } from '@/features/search/PlacesSearch';
 import { MapControls } from '@/features/map/MapControls';
 import { NavBar, NAV_H, type NavTab } from '@/features/map/NavBar';
 import { MeasureTool } from '@/features/tools/MeasureTool';
@@ -28,11 +28,16 @@ import { PaymentModal } from '@/features/payment/PaymentModal';
 import { FeedbackModal, FeedbackPrompt } from '@/features/feedback/Feedback';
 import { MapGuide } from '@/features/guide/MapGuide';
 import { ReportStatusCard } from '@/features/plot/ReportStatusCard';
+import { PEEK_GAP, PlotPeekCard } from '@/features/plot/PlotPeekCard';
 import { TermsConsentCard } from '@/features/consent/TermsConsentCard';
 import { acceptConsent, flushConsent, getConsent } from '@/lib/consentApi';
 
-// Height of the "Gut …, Village · Get report" popup above the plot dot (card + tip + 12dp offset)
-const POPUP_ABOVE_DOT = 70;
+// Room kept around the plot dot when the map slides it clear of the search bar / plot card / sheet
+const DOT_MARGIN = 40;
+// A searched gut: zoom for a normal plot; a plot wider than this (degrees, ~400 m) is fitted on screen instead
+const GUT_ZOOM = 17.4;
+const BIG_PLOT_DEG = 0.004;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export { ErrorScreen as ErrorBoundary } from '@/components/ErrorScreen';
 
@@ -53,13 +58,23 @@ export default function MapScreen() {
   const [chat, setChat] = useState(false);
   const [pdf, setPdf] = useState(!!initialSheets?.pdf);
   const [legend, setLegend] = useState(!!initialSheets?.legend);
+  // Base map menu (MapControls): only so Compare can hide its hint while the menu is open
+  const [basemapOpen, setBasemapOpen] = useState(false);
   const [payment, setPayment] = useState(false);
   const [showUser, setShowUser] = useState(false);
+  // Search results showing below the search bar (the zoom +/- box hides meanwhile)
+  const [searchDrop, setSearchDrop] = useState(false);
 
-  // Logged out / session ended → back to the welcome screen (as the web app does)
+  // Logged out / session ended → back to the welcome screen (as the web app does).
+  // The sheets close in the same render (no extra render from an effect)…
+  const [wasWelcome, setWasWelcome] = useState(false);   // false: also runs on the first render, as the effect did
+  if (showWelcome !== wasWelcome) {
+    setWasWelcome(showWelcome);
+    if (showWelcome) { setAccount(false); setSaved(false); setPdf(false); setChat(false); setDpSheet(false); }
+  }
+  // …and the map and the route change after it
   useEffect(() => {
     if (!showWelcome) return;
-    setAccount(false); setSaved(false); setPdf(false); setChat(false); setDpSheet(false);
     m.setSelectedParcel(null); m.setTool('none');
     router.replace('/welcome');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -110,53 +125,93 @@ export default function MapScreen() {
     setLegend(false);
   }, [m]);
 
-  // A tapped plot opens the Land Insights sheet straight away, as in the Play Store app
-  // (plotmitrafront version1 MobileInterface.jsx). Chat open → it keeps following the plot instead.
-  useEffect(() => {
-    if (m.selectedParcel) {
-      if (chat) return;
+  // A tapped plot shows the plot card above the nav bar (design "User flow design request1"); Land Insights
+  // opens from its "Insights ›" button (user's choice, 2026-12-11). A gut from search or a bookmark still
+  // opens Land Insights straight away (openGut / selectBookmark). (Same render as the tap, no extra render.)
+  // Plot card: logged in, a plot with a gut, nothing else open over the map
+  const downloadOpen = m.tool === 'download';
+  const peekAllowed = isLoggedIn && !pdf && !chat && !dpSheet && !account && !saved && !guide && m.tool === 'none';
+  const peekOpen = peekAllowed && !!m.selectedParcel?.gut;
+  const [lastParcel, setLastParcel] = useState<typeof m.selectedParcel>(null);
+  // A tap on empty map (no gut) while the plot card shows: closes the card (the effect below unselects)
+  const [dropParcel, setDropParcel] = useState<typeof m.selectedParcel>(null);
+  if (m.selectedParcel !== lastParcel) {
+    setLastParcel(m.selectedParcel);
+    if (m.selectedParcel && !m.selectedParcel.gut && lastParcel?.gut && peekAllowed) {
+      setDropParcel(m.selectedParcel);
+    } else if (m.selectedParcel && !chat) {
       setDpSheet(false); setLegend(false);
-      setPdf(true);
+      // No plot card for these, so Land Insights opens as before: logged out (its login screen),
+      // or a tap with no gut under it (zone / authority of that point)
+      if (!isLoggedIn || !m.selectedParcel.gut) setPdf(true);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [m.selectedParcel]);
+  }
+  const { setSelectedParcel } = m;
+  useEffect(() => {
+    if (dropParcel && m.selectedParcel === dropParcel) setSelectedParcel(null);
+  }, [dropParcel, m.selectedParcel, setSelectedParcel]);
 
-  // A plot tapped low on the screen would sit under the Land Insights sheet: once the sheet has its
-  // height, the map slides so the dot and its "Get report" popup sit in the clear area above it.
-  // Only right after the tap (the sheet grows as its data loads), so it never fights the user's own panning.
+  const [peekH, setPeekH] = useState(0);
+  const peekBottom = navH + PEEK_GAP;
+  const openInsights = useCallback(() => { setLegend(false); setPdf(true); }, []);
+
+  // Land Insights "Check any land" (design2): Tap a plot closes the sheet with a hint; Draw an area opens
+  // the Measure tool in Area mode, whose "Check this area" reopens Land Insights for the shape
+  const toast = useToast();
+  const [checkArea, setCheckArea] = useState<CheckArea | null>(null);
+  // The area belongs to this opening of the sheet: cleared when it closes (same render, no effect)
+  const [wasPdf, setWasPdf] = useState(pdf);
+  if (pdf !== wasPdf) { setWasPdf(pdf); if (!pdf) setCheckArea(null); }
+  const pickPlotForInsights = () => { setPdf(false); toast.show('Tap a plot on the map'); };
+  const drawAreaForInsights = () => {
+    setPdf(false); setLegend(false); m.setSelectedParcel(null);
+    events.measureForInsights.emit();
+    m.setTool('measure');
+  };
+  useEffect(() => events.checkArea.on((area) => {
+    m.setTool('none'); m.setSelectedParcel(null); setLegend(false);
+    setCheckArea(area); setPdf(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), []);
+  // ✕ or a swipe down on the plot card
+  const closePeek = useCallback(() => setSelectedParcel(null), [setSelectedParcel]);
+
+  // A plot low on the screen would sit under the plot card or the Land Insights sheet: once that has its
+  // height, the map slides so the dot sits in the clear area above it. Only right after the plot was picked
+  // or Insights opened (the sheet grows as its data loads), so it never fights the user's own panning.
   const [insightsH, setInsightsH] = useState(0);
   const [screenH, setScreenH] = useState(0);
   const pickedAt = useRef(0);
-  useEffect(() => { pickedAt.current = Date.now(); }, [m.selectedParcel]);
+  useEffect(() => { pickedAt.current = Date.now(); }, [m.selectedParcel, pdf]);
+  const coverH = pdf ? insightsH : peekOpen && peekH ? peekBottom + peekH : 0;
+  // Runs once the height has settled (150 ms without a change), not on every step as it grows.
+  // Map calls go through the safe m.project / m.unproject (null when the map is not ready).
   useEffect(() => {
     const p = m.selectedParcel;
-    if (!pdf || !p || !insightsH || !screenH || Date.now() - pickedAt.current > 3000) return;
+    if (!p || !coverH || !screenH) return;
     let stale = false;
-    (async () => {
+    const timer = setTimeout(async () => {
+      if (Date.now() - pickedAt.current > 3000) return;
       const pt = await m.project([p.coordinates.lng, p.coordinates.lat]);
       if (!pt || stale) return;
-      const top = insets.top + 12 + 56 + POPUP_ABOVE_DOT; // popup must clear the search bar
-      const bottom = screenH - insightsH - 16;
+      const top = insets.top + 12 + 56 + DOT_MARGIN; // clear of the search bar
+      const bottom = screenH - coverH - DOT_MARGIN;
       if (bottom <= top || (pt[1] >= top && pt[1] <= bottom)) return;
       const target = (top + bottom) / 2;
-      const center = await m.mapRef.current?.unproject([pt[0], pt[1] - target + screenH / 2]).catch(() => null);
-      if (!center || stale) return;
+      const center = await m.unproject([pt[0], pt[1] - target + screenH / 2]);
+      if (!center || stale || !m.isMapReady()) return;
       m.cameraRef.current?.easeTo({ center: [center[0], center[1]], duration: 450 });
-    })();
-    return () => { stale = true; };
+    }, 150);
+    return () => { stale = true; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [m.selectedParcel, pdf, insightsH, screenH]);
-
-  // "Get report" on the plot popup: the download runs, Land Insights closes (the plot stays selected)
-  const onReport = useCallback(() => setPdf(false), []);
+  }, [m.selectedParcel, coverH, screenH]);
 
   // Sheets over the map stop plot taps (the Land Insights sheet allows them once a plot is selected)
   // (Tools that take taps — measure, slope, draw, download-from-map — claim them via claimPress first.)
+  const { setBlockParcelTap } = m;
   useEffect(() => {
-    m.blockParcelTap.current = dpSheet || account || (pdf && !m.selectedParcel) || m.tool === 'download';
-  }, [dpSheet, account, pdf, m.selectedParcel, m.tool, m.blockParcelTap]);
-
-  const downloadOpen = m.tool === 'download';
+    setBlockParcelTap(dpSheet || account || (pdf && !m.selectedParcel) || m.tool === 'download');
+  }, [dpSheet, account, pdf, m.selectedParcel, m.tool, setBlockParcelTap]);
 
   // Any sheet opening closes the keyboard, so it never sits under or beside a sheet
   useEffect(() => {
@@ -233,7 +288,45 @@ export default function MapScreen() {
       coordinates: { lng: b.lng, lat: b.lat },
     });
     setSaved(false); setAccount(false);
+    // As before the plot card: a bookmark opens Land Insights straight away
+    if (!chat) setPdf(true);
   };
+
+  // Gut picked in the search: close the open tool and the village card, fly to the gut, then select the plot
+  // under its point with the same lookup as a tap (parcelAt) and open Land Insights for it.
+  // Its tiles may still be loading when the camera arrives: tried for ~5 s. A map tap, a newer gut, leaving the
+  // map screen or the app going to the background (the native map may be rebuilt) cancels.
+  const gutReq = useRef(0);
+  useEffect(() => {
+    const req = gutReq;
+    const off = events.mapTap.on(() => { req.current++; });
+    return () => { off(); req.current++; };
+  }, []);
+  useEffect(() => { if (!m.mapReady) gutReq.current++; }, [m.mapReady]);
+  const openGut = useCallback(async (g: GutResult): Promise<boolean | null> => {
+    const id = ++gutReq.current;
+    m.setTool('none'); setLegend(false); setDpSheet(false);
+    if (m.searchMarker && !m.searchMarker.pin) m.setSearchMarker(null);
+    const lngLat: [number, number] = [g.lng, g.lat];
+    const big = !!g.bounds && (g.bounds[1][0] - g.bounds[0][0] > BIG_PLOT_DEG || g.bounds[1][1] - g.bounds[0][1] > BIG_PLOT_DEG);
+    if (big && g.bounds) m.fitBounds(g.bounds[0], g.bounds[1]);
+    else m.flyTo(lngLat, GUT_ZOOM, 1500);
+    await wait(big ? 1300 : 1600);
+    // Every 0.5 s for ~5 s; while the map is not ready (just back from the background) it only waits
+    const until = Date.now() + 5000;
+    while (Date.now() < until) {
+      if (id !== gutReq.current) return null;
+      if (m.isMapReady()) {
+        const point = await m.project(lngLat);
+        const parcel = point ? await m.parcelAt(point, lngLat) : null;
+        if (id !== gutReq.current) return null;
+        // As before the plot card: a searched gut opens Land Insights straight away (the design does too)
+        if (parcel?.gut) { m.setSelectedParcel(parcel); if (!chat) setPdf(true); return true; }
+      }
+      await wait(500);
+    }
+    return id === gutReq.current ? false : null;
+  }, [m, chat]);
 
   const activeTab: NavTab | null = pdf ? 'pdf' : dpSheet ? 'rasters' : downloadOpen ? 'download' : m.tool === 'slope' ? 'slope' : null;
   // plotmitrafront layout: search bar top-3 left-3 right-14 inside the safe area
@@ -271,30 +364,32 @@ export default function MapScreen() {
 
   return (
     <View style={s.root} onLayout={(e) => setScreenH(e.nativeEvent.layout.height)}>
-      {/* Everything the map guide blurs behind its card (Android blurs only inside a BlurTargetView) */}
-      <BlurTargetView ref={blurTarget} style={StyleSheet.absoluteFill}>
+      {/* Plain View, not expo-blur's BlurTargetView: on Android that wrapper stopped the compare slider's
+          map copy from drawing (both sides looked the same). So the map guide blurs on iOS only (2026-12-11). */}
+      <View ref={blurTarget} style={StyleSheet.absoluteFill}>
       {/* Plain View inside: BlurTargetView clips its children to their own boxes on Android, which cut
           off anything drawn outside them (the Premium button rising above the nav bar). A normal
           React Native View lets them draw outside, as before the blur was added. */}
       <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <PlotMap showUserLocation={showUser} onReport={onReport} />
+      <PlotMap showUserLocation={showUser} />
       {/* The web app's page starts below the status bar, which sits on a white strip */}
       <View pointerEvents="none" style={[s.statusStrip, { height: insets.top }]} />
-      <CompareSlider top={searchTop + 56} bottom={navH} showUserLocation={showUser} />
+      <CompareSlider top={searchTop + 56} bottom={navH} showUserLocation={showUser} hideHint={legend || basemapOpen} />
 
       <View style={[s.search, { top: searchTop }]}>
-        <PlacesSearch onMenu={toggleAccount} onSelect={(p) => { setDpSheet(false); m.goToPlace(p); }}
+        <PlacesSearch onMenu={toggleAccount} onSelect={(p) => { setDpSheet(false); m.goToPlace(p); }} onGut={openGut}
           // ✕ in the search bar also removes the searched place's card (not the Download panel's purple pin)
-          onClear={() => { if (m.searchMarker && !m.searchMarker.pin) m.setSearchMarker(null); }} />
+          onClear={() => { if (m.searchMarker && !m.searchMarker.pin) m.setSearchMarker(null); }}
+          onDropChange={setSearchDrop} />
       </View>
 
-      <MapControls top={insets.top} bottom={insets.bottom} onChat={openChat} onToolToggle={toggleTool} onSatellite={openSatellite}
-        onLocated={() => setShowUser(true)} onBookmarks={openBookmarks} />
+      <MapControls top={insets.top} bottom={insets.bottom} hideZoom={searchDrop} onChat={openChat} onToolToggle={toggleTool} onSatellite={openSatellite}
+        onLocated={() => setShowUser(true)} onBookmarks={openBookmarks} onBasemapOpen={setBasemapOpen} />
 
       {!guide && (
         <Pressable onPress={() => { if (!downloadOpen) { const next = !legend; closeAll(); setLegend(next); } }}
-          style={({ pressed }) => [s.legendBtn, { bottom: insets.bottom + 64 }, pressed && { transform: [{ scale: 0.95 }] }]}>
-          <Text style={s.legendText}>Legend</Text>
+          style={({ pressed }) => [s.legendBtn, { bottom: insets.bottom + 64 }, legend && s.legendBtnOn, pressed && { transform: [{ scale: 0.95 }] }]}>
+          <Text style={[s.legendText, legend && s.legendTextOn]}>Legend</Text>
         </Pressable>
       )}
 
@@ -304,7 +399,12 @@ export default function MapScreen() {
       <SlopeTool />
       <DownloadPanel />
 
-      <LandInsightsSheet visible={pdf} onClose={() => { setPdf(false); m.setSelectedParcel(null); }} onHeight={setInsightsH} />
+      <LandInsightsSheet visible={pdf} onClose={() => { setPdf(false); m.setSelectedParcel(null); }} onHeight={setInsightsH}
+        area={checkArea} onPickPlot={pickPlotForInsights} onDrawArea={drawAreaForInsights} onClearArea={() => setCheckArea(null)} />
+      {toast.node}
+
+      {/* Tapped plot: Gut, place · area, PDF and "Insights ›" above the nav bar */}
+      <PlotPeekCard visible={peekOpen} parcel={m.selectedParcel} bottom={peekBottom} onInsights={openInsights} onClose={closePeek} onHeight={setPeekH} />
 
       {!guide && <NavBar active={activeTab} onTab={onTab} onPremium={onPremium} bottomInset={insets.bottom} />}
 
@@ -314,10 +414,10 @@ export default function MapScreen() {
       <AccountPage visible={account} savedOpen={saved} onClose={() => setAccount(false)} onOpenSaved={() => setSaved(true)} />
       <ClassicBookmarksSheet visible={saved} onClose={() => setSaved(false)} onSelect={selectBookmark} />
       </View>
-      </BlurTargetView>
+      </View>
 
-      {/* "Get report" progress / saved / failed, just above the nav bar */}
-      <ReportStatusCard bottom={navH + 10} />
+      {/* Report progress / saved / failed, just above the nav bar (above the plot card while it shows) */}
+      <ReportStatusCard bottom={peekOpen && peekH ? peekBottom + peekH + 10 : navH + 10} docked={pdf} />
       <FeedbackPrompt />
       <MapGuide visible={guide} onClose={() => setGuide(false)} blurTarget={blurTarget} />
       <PaymentModal visible={payment} onClose={() => setPayment(false)} />
@@ -334,8 +434,12 @@ const s = StyleSheet.create({
   search: { position: 'absolute', left: 12, right: 56, zIndex: 45 },
   legendBtn: {
     position: 'absolute', left: 8, zIndex: 40, backgroundColor: '#fff', paddingHorizontal: 12, paddingVertical: 6,
-    borderRadius: 12, borderWidth: 1, borderColor: '#e5e7eb', elevation: 6,
+    // No border (user's choice, 2026-12-11)
+    borderRadius: 12, elevation: 6,
     shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 8, shadowOffset: { width: 0, height: 4 },
   },
-  legendText: { fontSize: 12, fontFamily: fonts.semibold, color: '#374151' },
+  legendText: { fontSize: 12, fontFamily: fonts.semibold, color: '#4a5260' },
+  // While the Legend panel is open: solid blue with white text, like an active side-bar button
+  legendBtnOn: { backgroundColor: '#0b4aa2' },
+  legendTextOn: { color: '#fff' },
 });

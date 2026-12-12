@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, Image, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Application from 'expo-application';
 import { fonts } from '@/lib/fonts';
+
+const AnimatedPath = Animated.createAnimatedComponent(Path);
 
 // Pin layers fill their box; without explicit size Android draws them at their pixel size
 const MARK = { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' } as const;
@@ -16,14 +18,14 @@ const MUTED = '#4a6580';
 const TRACK = '#d3e4f8';
 const LOGO_SIZE = 148;
 const LOGO_SCALE = LOGO_SIZE / 148;
-// Logo + titles + typing line as one block: logo 148, gap 24, name 46 + gap 8 + tag 20, gap 24, typing 28
-const BLOCK_HEIGHT = LOGO_SIZE + 24 + 74 + 24 + 28;
-// The native splash centres the logo alone; once ours takes over, everything slides up by this much
-// so the whole block sits in the middle of the screen
-const LIFT = (BLOCK_HEIGHT - LOGO_SIZE) / 2;
+// The native splash centres the logo alone; once ours takes over, logo + titles + typing slide up
+// by this much so the whole block sits in the middle (design: spLift118 for the "Flight path" tagline)
+const LIFT = 118;
 
 const MIN_DURATION = 1900;   // intro sequence ends at 1.4s, then a 0.5s hold
-const FADE = 450;
+// Design exit: fades out while rising 12px, over 0.65s
+const FADE = 650;
+const EXIT_SHIFT = 12;
 const PHRASES = ['DP Maps', 'Land Parcels', 'Satellite Imagery'];
 // Typing plays all phrases once (~6.6s in all) and the splash waits for it before leaving
 const TYPE_START = 1500;     // first phrase stays on screen until here
@@ -31,12 +33,179 @@ const TYPE_HOLD = 1000;      // pause on a fully typed phrase
 const TYPE_LAST_HOLD = 600;  // pause on the last phrase before the splash fades
 const CLOUD = 'M20 50h110a20 20 0 0 0 0-40 28 28 0 0 0-52-6 22 22 0 0 0-38 12A17 17 0 0 0 20 50z';
 
+
+// ── "Sky is the Limit" flight path (PlotMitra Prototype v2, taglineStyle "Flight path") ──
+// A line draws itself through 4 points with a red dot leading it; each word fades up as the dot passes
+const FW = 260;
+const FH = 92;
+const FP: [number, number][] = [[18, 74], [96, 46], [150, 60], [236, 12]];
+const F_START = 600;    // ms after the splash starts
+const F_DUR = 5300;
+const F_EASE: [number, number, number, number] = [0.45, 0.05, 0.35, 1];
+const F_WORDS: { w: string; above: boolean }[] = [
+  { w: 'Sky', above: false }, { w: 'is', above: true }, { w: 'the', above: false }, { w: 'Limit', above: true },
+];
+
+type Pt = [number, number];
+// Catmull-Rom through FP as 3 cubic segments (same curve as the design)
+const F_SEGS: [Pt, Pt, Pt, Pt][] = [0, 1, 2].map((i) => {
+  const p0 = FP[Math.max(0, i - 1)], p1 = FP[i], p2 = FP[i + 1], p3 = FP[Math.min(3, i + 2)];
+  return [p1, [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6], [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6], p2];
+});
+const F_D = 'M' + FP[0].join(',') + F_SEGS.map((g) => ` C${g[1].join(',')} ${g[2].join(',')} ${g[3].join(',')}`).join('');
+const bez = (g: [Pt, Pt, Pt, Pt], t: number): Pt => {
+  const m = 1 - t;
+  return [0, 1].map((k) => m * m * m * g[0][k] + 3 * m * m * t * g[1][k] + 3 * m * t * t * g[2][k] + t * t * t * g[3][k]) as Pt;
+};
+// Points along the curve with their share of the total length (for the leading dot)
+const F_SAMPLES = (() => {
+  const pts: Pt[] = [FP[0]];
+  const dist: number[] = [0];
+  const segEnds: number[] = [];
+  let L = 0;
+  for (const g of F_SEGS) {
+    let prev = g[0];
+    for (let j = 1; j <= 30; j++) {
+      const q = bez(g, j / 30);
+      L += Math.hypot(q[0] - prev[0], q[1] - prev[1]);
+      pts.push(q); dist.push(L); prev = q;
+    }
+    segEnds.push(L);
+  }
+  return { pts, frac: dist.map((d) => d / L), length: L, segFrac: segEnds.map((d) => d / L) };
+})();
+// When (ms) the dot reaches each word's point, with the design's ease; middle words show a little early
+const F_WORD_AT = (() => {
+  const cb = (u: number, a: number, b: number) => 3 * (1 - u) * (1 - u) * u * a + 3 * (1 - u) * u * u * b + u * u * u;
+  const tAt = (f: number) => {
+    if (f <= 0) return 0;
+    for (let j = 0; j <= 1000; j++) { const u = j / 1000; if (cb(u, F_EASE[1], F_EASE[3]) >= f) return cb(u, F_EASE[0], F_EASE[2]); }
+    return 1;
+  };
+  return [0, ...F_SAMPLES.segFrac].map((f) => F_START + tAt(f) * F_DUR - (f > 0 && f < 1 ? 150 : 0));
+})();
+
+// ── One clock for the whole flight ──
+// The clock runs 0 → F_TOTAL ms in real time, once. Every part (dot, words, pulse, line) reads its
+// position from it, like the design's CSS animations that all count from the same moment. Separate
+// timers with `delay` drift apart when the JS thread is busy (the app loads under the splash).
+const F_TOTAL = 7000;          // last thing is the pulse: 5.95s + 1s
+const F_PULSE_AT = 5950;
+const F_PULSE_DUR = 1000;
+const F_WORD_DUR = 600;
+const EASE_FLIGHT = Easing.bezier(...F_EASE);
+const EASE_OUT = Easing.out(Easing.ease);
+
+/** Samples `ease` over [from, from + dur] ms as an interpolation range (native interpolation has no easing) */
+function ramp(from: number, dur: number, ease: (t: number) => number, steps: number, out: (u: number) => number) {
+  const inputRange: number[] = [];
+  const outputRange: number[] = [];
+  for (let k = 0; k <= steps; k++) {
+    inputRange.push(from + (dur * k) / steps);
+    outputRange.push(out(ease(k / steps)));
+  }
+  return { inputRange, outputRange, extrapolate: 'clamp' as const };
+}
+
+/** Point on the curve at a share `e` (0..1) of its length */
+function pointAt(e: number): Pt {
+  const { frac, pts } = F_SAMPLES;
+  let j = 1;
+  while (j < frac.length - 1 && frac[j] < e) j++;
+  const a = frac[j - 1], b = frac[j];
+  const t = b > a ? Math.max(0, Math.min(1, (e - a) / (b - a))) : 0;
+  return [pts[j - 1][0] + (pts[j][0] - pts[j - 1][0]) * t, pts[j - 1][1] + (pts[j][1] - pts[j - 1][1]) * t];
+}
+
+const FlightWord = memo(function FlightWord({ text, at, x, y, above, limit, clock }: {
+  text: string; at: number; x: number; y: number; above: boolean; limit: boolean; clock: Animated.Value;
+}) {
+  // Built once: a new interpolation on every render would re-attach the running native animation
+  const anim = useMemo(() => ({
+    opacity: clock.interpolate(ramp(at, F_WORD_DUR, EASE_OUT, 12, (u) => u)),
+    transform: [{ translateY: clock.interpolate(ramp(at, F_WORD_DUR, EASE_OUT, 12, (u) => 5 * (1 - u))) }],
+  }), [clock, at]);
+  return (
+    <Animated.Text style={[f.word, limit && f.limit, { left: x - 50, top: y + (above ? -28 : 8) }, anim]}>
+      {text}
+    </Animated.Text>
+  );
+});
+
+// Memoised so the typing line's ticks never re-render the flight while it plays
+const FlightTagline = memo(function FlightTagline({ started }: { started: boolean }) {
+  const clock = useState(() => new Animated.Value(0))[0];       // native driver: dot, words, pulse
+  const lineClock = useState(() => new Animated.Value(0))[0];   // JS driver: the SVG line's dash offset
+  useEffect(() => {
+    if (!started) return;
+    // Both clocks start in the same frame, with no delays; both run on real time, so a busy JS
+    // thread can only make the line skip frames, never fall behind the dot
+    const timing = (v: Animated.Value, useNativeDriver: boolean) =>
+      Animated.timing(v, { toValue: F_TOTAL, duration: F_TOTAL, easing: Easing.linear, useNativeDriver });
+    const a = Animated.parallel([timing(clock, true), timing(lineClock, false)]);
+    a.start();
+    return () => a.stop();
+  }, [started, clock, lineClock]);
+
+  const L = F_SAMPLES.length;
+  const end = FP[3];
+  // Interpolations built once (see FlightWord)
+  const anim = useMemo(() => {
+    // Dot: the design's ease over the flight, then the matching point along the curve
+    const steps = 120;
+    const times: number[] = [];
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let k = 0; k <= steps; k++) {
+      const p = pointAt(EASE_FLIGHT(k / steps));
+      times.push(F_START + (F_DUR * k) / steps); xs.push(p[0] - 8); ys.push(p[1] - 8);
+    }
+    return {
+      dashOffset: lineClock.interpolate({
+        inputRange: [F_START, F_START + F_DUR], outputRange: [L, 0], easing: EASE_FLIGHT, extrapolate: 'clamp',
+      }),
+      pulse: {
+        // Hidden until it fires, then 0.5 → 0 while growing 1× → 3×
+        opacity: clock.interpolate({
+          inputRange: [0, F_PULSE_AT - 1, ...ramp(F_PULSE_AT, F_PULSE_DUR, EASE_OUT, 10, (u) => u).inputRange],
+          outputRange: [0, 0, ...ramp(F_PULSE_AT, F_PULSE_DUR, EASE_OUT, 10, (u) => 0.5 * (1 - u)).outputRange],
+          extrapolate: 'clamp',
+        }),
+        transform: [{ scale: clock.interpolate(ramp(F_PULSE_AT, F_PULSE_DUR, EASE_OUT, 10, (u) => 1 + 2 * u)) }],
+      },
+      lead: {
+        transform: [
+          { translateX: clock.interpolate({ inputRange: times, outputRange: xs, extrapolate: 'clamp' }) },
+          { translateY: clock.interpolate({ inputRange: times, outputRange: ys, extrapolate: 'clamp' }) },
+        ],
+      },
+    };
+  }, [clock, lineClock, L]);
+  return (
+    <View style={f.box} accessible accessibilityLabel="Sky is the Limit">
+      <Svg width={FW} height={FH} viewBox={`0 0 ${FW} ${FH}`} style={StyleSheet.absoluteFill}>
+        <AnimatedPath d={F_D} fill="none" stroke={BLUE} strokeWidth={2.5} strokeLinecap="round"
+          strokeDasharray={[L, L]} strokeDashoffset={anim.dashOffset} />
+      </Svg>
+      {/* One-off pulse where the flight ends */}
+      <Animated.View style={[f.pulse, { left: end[0] - 5, top: end[1] - 5 }, anim.pulse]} />
+      {/* Leading red dot with a soft halo; stays at the end */}
+      <Animated.View style={[f.leadHalo, anim.lead]}>
+        <View style={f.leadDot} />
+      </Animated.View>
+      {F_WORDS.map((w, i) => (
+        <FlightWord key={w.w} text={w.w} at={F_WORD_AT[i]} x={FP[i][0]} y={FP[i][1]} above={w.above} limit={i === 3} clock={clock} />
+      ))}
+    </View>
+  );
+});
+
 const loop = (v: Animated.Value, duration: number, easing = Easing.inOut(Easing.ease)) =>
   Animated.loop(Animated.timing(v, { toValue: 1, duration, easing, useNativeDriver: true }));
 
 /** Fades in and slides up 6px, like pmFade */
 function useFadeIn(delay: number, started: boolean) {
-  const v = useRef(new Animated.Value(0)).current;
+  const v = useState(() => new Animated.Value(0))[0];
   useEffect(() => {
     if (!started) return;
     const a = Animated.timing(v, { toValue: 1, duration: 600, delay, easing: Easing.out(Easing.ease), useNativeDriver: true });
@@ -46,10 +215,25 @@ function useFadeIn(delay: number, started: boolean) {
   return { opacity: v, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [6, 0] }) }] };
 }
 
-/** Deletes the shown phrase and types the next one, once through all phrases; `done` after the last */
-function useTyping(started: boolean) {
+/**
+ * "Explore <phrase>": deletes the shown phrase and types the next one, once through all phrases, then
+ * calls `onDone`. Its own component, so each typed letter re-renders only this line, not the splash.
+ */
+const TypingLine = memo(function TypingLine({ started, onDone }: { started: boolean; onDone: () => void }) {
   const [text, setText] = useState(PHRASES[0]);
-  const [done, setDone] = useState(false);
+  const style = useFadeIn(800, started);
+  const caret = useState(() => new Animated.Value(1))[0];
+  useEffect(() => {
+    if (!started) return;
+    const a = Animated.loop(Animated.sequence([
+      Animated.timing(caret, { toValue: 1, duration: 0, useNativeDriver: true }),
+      Animated.delay(500),
+      Animated.timing(caret, { toValue: 0, duration: 0, useNativeDriver: true }),
+      Animated.delay(500),
+    ]));
+    a.start();
+    return () => a.stop();
+  }, [started, caret]);
   useEffect(() => {
     if (!started) return;
     const last = PHRASES.length - 1;
@@ -60,7 +244,7 @@ function useTyping(started: boolean) {
       let wait: number;
       if (!del && len < word.length) { len += 1; wait = 60 + Math.random() * 40; }
       else if (!del) {
-        if (idx === last) { timer = setTimeout(() => setDone(true), TYPE_LAST_HOLD); return; }
+        if (idx === last) { timer = setTimeout(onDone, TYPE_LAST_HOLD); return; }
         del = true; wait = TYPE_HOLD;
       }
       else if (len > 0) { len -= 1; wait = 35; }
@@ -70,12 +254,18 @@ function useTyping(started: boolean) {
     };
     timer = setTimeout(tick, TYPE_START);
     return () => clearTimeout(timer);
-  }, [started]);
-  return { text, done };
-}
+  }, [started, onDone]);
+  return (
+    <Animated.View style={[s.type, style]}>
+      <Text style={s.explore}>Explore</Text>
+      <Text style={s.typed}>{text}</Text>
+      <Animated.View style={[s.caret, { opacity: caret }]} />
+    </Animated.View>
+  );
+});
 
 function Cloud({ width, style, halfCycle }: { width: number; style: object; halfCycle?: boolean }) {
-  const v = useRef(new Animated.Value(0)).current;
+  const v = useState(() => new Animated.Value(0))[0];
   useEffect(() => {
     const a = loop(v, 6000, Easing.linear);
     a.start();
@@ -98,26 +288,33 @@ function Cloud({ width, style, halfCycle }: { width: number; style: object; half
  * hand-over is seamless; this one stays until all typed phrases have shown (~6.6s) and the app is
  * `ready`, then fades out.
  */
-export function AppSplash({ ready, onShown, onDone }: { ready: boolean; onShown: () => void; onDone: () => void }) {
+export function AppSplash({ ready, onShown, onLeave, onDone }: {
+  ready: boolean; onShown: () => void;
+  /** The splash starts fading out (the screen under it should start its entrance now) */
+  onLeave?: () => void;
+  onDone: () => void;
+}) {
   const insets = useSafeAreaInsets();
   const [height, setHeight] = useState(0);
   const [leaving, setLeaving] = useState(false);
   const start = useRef(0);
-  const fade = useRef(new Animated.Value(1)).current;
-  const shadow = useRef(new Animated.Value(0)).current;
-  const ripple = useRef(new Animated.Value(1)).current;
+  const fade = useState(() => new Animated.Value(1))[0];
+  const shadow = useState(() => new Animated.Value(0))[0];
+  const ripple = useState(() => new Animated.Value(1))[0];
   const [marksLoaded, setMarksLoaded] = useState(0);
   // Like `pm-start` on the web: the sequence starts only once this splash is really on screen
   const [started, setStarted] = useState(false);
-  const bar = useRef(new Animated.Value(0)).current;
-  const caret = useRef(new Animated.Value(1)).current;
-  const lift = useRef(new Animated.Value(0)).current;
-  const liftStyle = { transform: [{ translateY: lift.interpolate({ inputRange: [0, 1], outputRange: [0, -LIFT] }) }] };
-  const { text: typed, done: typingDone } = useTyping(started);
+  const bar = useState(() => new Animated.Value(0))[0];
+  const lift = useState(() => new Animated.Value(0))[0];
+  const liftStyle = useMemo(() => ({ transform: [{ translateY: lift.interpolate({ inputRange: [0, 1], outputRange: [0, -LIFT] }) }] }), [lift]);
+  // Exit: fades out while rising 12px (fade runs 1 → 0)
+  const exitStyle = useMemo(() => ({
+    opacity: fade, transform: [{ translateY: fade.interpolate({ inputRange: [0, 1], outputRange: [-EXIT_SHIFT, 0] }) }],
+  }), [fade]);
+  const [typingDone, setTypingDone] = useState(false);
+  const onTyped = useCallback(() => setTypingDone(true), []);
   const name = useFadeIn(300, started);
-  const tag = useFadeIn(550, started);
   const desc = useFadeIn(550, started);
-  const type = useFadeIn(800, started);
   const version = Application.nativeApplicationVersion;
 
   useEffect(() => {
@@ -134,16 +331,10 @@ export function AppSplash({ ready, onShown, onDone }: { ready: boolean; onShown:
         ])),
       ]),
       loop(bar, 1400),
-      Animated.loop(Animated.sequence([
-        Animated.timing(caret, { toValue: 1, duration: 0, useNativeDriver: true }),
-        Animated.delay(500),
-        Animated.timing(caret, { toValue: 0, duration: 0, useNativeDriver: true }),
-        Animated.delay(500),
-      ])),
     ];
     loops.forEach((l) => l.start());
     return () => loops.forEach((l) => l.stop());
-  }, [started, shadow, lift, ripple, bar, caret]);
+  }, [started, shadow, lift, ripple, bar]);
 
   // Leave once the app is ready and the sequence (all typed phrases included) has played
   useEffect(() => {
@@ -151,10 +342,11 @@ export function AppSplash({ ready, onShown, onDone }: { ready: boolean; onShown:
     const wait = Math.max(0, start.current + MIN_DURATION - Date.now());
     const t = setTimeout(() => {
       setLeaving(true);   // like pm-leaving: taps go through to the app while fading
-      Animated.timing(fade, { toValue: 0, duration: FADE, useNativeDriver: true }).start(() => onDone());
+      onLeave?.();
+      Animated.timing(fade, { toValue: 0, duration: FADE, easing: Easing.inOut(Easing.ease), useNativeDriver: true }).start(() => onDone());
     }, wait);
     return () => clearTimeout(t);
-  }, [ready, started, typingDone, fade, onDone]);
+  }, [ready, started, typingDone, fade, onDone, onLeave]);
 
   const onLayout = (e: LayoutChangeEvent) => {
     if (!height) setHeight(e.nativeEvent.layout.height);
@@ -182,7 +374,7 @@ export function AppSplash({ ready, onShown, onDone }: { ready: boolean; onShown:
 
   const cy = height / 2;
   return (
-    <Animated.View style={[StyleSheet.absoluteFill, s.root, { opacity: fade }]} onLayout={onLayout}
+    <Animated.View style={[StyleSheet.absoluteFill, s.root, exitStyle]} onLayout={onLayout}
       pointerEvents={leaving ? 'none' : 'auto'}
       accessibilityRole="progressbar" accessibilityLabel="Loading PlotMitra">
       {height > 0 && (
@@ -210,13 +402,9 @@ export function AppSplash({ ready, onShown, onDone }: { ready: boolean; onShown:
           <Animated.View style={[s.center, { top: cy + LOGO_SIZE / 2 + 24 }, liftStyle]}>
             <View style={s.titles}>
               <Animated.Text style={[s.name, name]}>Plot<Text style={{ color: RED }}>Mitra</Text></Animated.Text>
-              <Animated.Text style={[s.tag, tag]}>Sky is the Limit</Animated.Text>
+              <FlightTagline started={started} />
             </View>
-            <Animated.View style={[s.type, type]}>
-              <Text style={s.explore}>Explore</Text>
-              <Text style={s.typed}>{typed}</Text>
-              <Animated.View style={[s.caret, { opacity: caret }]} />
-            </Animated.View>
+            <TypingLine started={started} onDone={onTyped} />
           </Animated.View>
 
           <View style={[s.bottom, { bottom: 56 + insets.bottom }]}>
@@ -249,9 +437,8 @@ const s = StyleSheet.create({
     height: 12 * LOGO_SCALE, borderRadius: 22 * LOGO_SCALE, borderWidth: 2 * LOGO_SCALE, borderColor: BLUE,
   },
   center: { position: 'absolute', left: 0, right: 0, alignItems: 'center', gap: 24 },
-  titles: { alignItems: 'center', gap: 8 },
+  titles: { alignItems: 'center', gap: 14 },
   name: { fontSize: 38, lineHeight: 46, fontFamily: fonts.extrabold, letterSpacing: -0.76, color: BLUE },
-  tag: { fontSize: 16, fontFamily: fonts.bold, color: BLUE },
   type: { height: 28, flexDirection: 'row', alignItems: 'center', gap: 6 },
   explore: { fontSize: 18, fontFamily: fonts.semibold, color: '#0a2540' },
   typed: { fontSize: 18, fontFamily: fonts.extrabold, color: RED },
@@ -261,4 +448,16 @@ const s = StyleSheet.create({
   track: { width: 120, height: 4, borderRadius: 4, backgroundColor: TRACK, overflow: 'hidden' },
   bar: { width: 48, height: 4, borderRadius: 4, backgroundColor: RED },
   version: { minHeight: 16, fontSize: 12, fontFamily: fonts.semibold, letterSpacing: 0.5, color: MUTED },
+});
+
+const f = StyleSheet.create({
+  box: { width: FW, height: FH },
+  word: { position: 'absolute', width: 100, textAlign: 'center', fontSize: 15, fontFamily: fonts.bold, color: BLUE },
+  limit: { fontSize: 20, fontFamily: fonts.extrabold, color: RED },
+  pulse: { position: 'absolute', width: 10, height: 10, borderRadius: 5, backgroundColor: RED },
+  leadHalo: {
+    position: 'absolute', left: 0, top: 0, width: 16, height: 16, borderRadius: 8,
+    backgroundColor: 'rgba(232,21,21,0.18)', alignItems: 'center', justifyContent: 'center',
+  },
+  leadDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: RED },
 });

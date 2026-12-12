@@ -1,5 +1,5 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { Keyboard, StyleSheet, Text, View } from 'react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState, Keyboard, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import {
   Camera,
@@ -14,8 +14,9 @@ import {
   type CameraRef,
   type MapRef,
 } from '@maplibre/maplibre-react-native';
-import { getCurrentAccessToken, onAccessTokenChange } from '@/lib/storage';
+import { getCurrentAccessToken, onAccessTokenChange, tokenExpiry } from '@/lib/storage';
 import { getRestoredSession, updateSession } from '@/lib/session';
+import { fonts } from '@/lib/fonts';
 import { useAuth } from '@/auth/AuthContext';
 import {
   AUTH_SOURCES,
@@ -28,13 +29,19 @@ import {
   type LayerVisibility,
   type VectorSourceDef,
 } from './layers';
-import { useMapState, type ToolOverlay } from './MapContext';
-import { parcelKey } from '@/lib/types';
+import { plotFilter, useMapState, type HighlightPlot, type ToolOverlay } from './MapContext';
 import { events } from '@/lib/events';
 import { X } from 'lucide-react-native';
-import { ParcelPopupMarker, markPopupPress, popupPressedRecently } from '@/features/plot/ParcelMapPopup';
+import { markPopupPress, popupPressedRecently } from '@/features/plot/ParcelMapPopup';
 
 const AUTH_HEADER_ID = 'pm-tiles-auth';
+
+const setAuthHeader = (token: string) => TransformRequestManager.addHeader({
+  id: AUTH_HEADER_ID,
+  match: 'tiles\\.geopulsea\\.com',
+  name: 'Authorization',
+  value: `Bearer ${token}`,
+});
 
 /** Keeps the Authorization header on tiles.geopulsea.com requests in sync with the session */
 function useTileAuth() {
@@ -42,23 +49,39 @@ function useTileAuth() {
   // True once the header is registered; tile sources mount only after that, so their very
   // first requests already carry the token (a tile that got 401 is not requested again)
   const [headerReady, setHeaderReady] = useState(false);
-  useEffect(() => onAccessTokenChange(setToken), []);
+  // App came back with an expired token: tiles asked for before the renewal got 401 and MapLibre
+  // won't ask again, so once the new token arrives the token-header sources are reloaded once.
+  const staleOnResume = useRef(false);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st !== 'active') return;
+      const t = getCurrentAccessToken();
+      const exp = t ? tokenExpiry(t) : null;
+      staleOnResume.current = !!exp && exp * 1000 - Date.now() < 60_000;
+    });
+    const off = onAccessTokenChange((t) => {
+      if (t && staleOnResume.current) {
+        staleOnResume.current = false;
+        // Header first, so the reloaded sources' first requests already carry the new token
+        setAuthHeader(t);
+        setReload((n) => n + 1);
+      }
+      setToken(t);
+    });
+    return () => { sub.remove(); off(); };
+  }, []);
   useEffect(() => {
     if (token) {
       // Same id → updated in place on refresh, so the sources need no remount
-      TransformRequestManager.addHeader({
-        id: AUTH_HEADER_ID,
-        match: 'tiles\\.geopulsea\\.com',
-        name: 'Authorization',
-        value: `Bearer ${token}`,
-      });
+      setAuthHeader(token);
       setHeaderReady(true);
     } else {
       try { TransformRequestManager.removeHeader(AUTH_HEADER_ID); } catch { /* not set */ }
       setHeaderReady(false);
     }
   }, [token]);
-  return { token, headerReady };
+  return { token, headerReady, reload };
 }
 
 type VisCtx = { visibility: LayerVisibility; dp: boolean };
@@ -70,8 +93,8 @@ const isVisible = (group: string, { visibility, dp }: VisCtx) => {
 };
 
 const SourceLayers = memo(function SourceLayers({
-  def, vis, opacity, satellite, keySuffix,
-}: { def: VectorSourceDef; vis: VisCtx; opacity: number; satellite: boolean; keySuffix: string }) {
+  def, vis, opacity, satellite, keySuffix, highlight,
+}: { def: VectorSourceDef; vis: VisCtx; opacity: number; satellite: boolean; keySuffix: string; highlight?: HighlightPlot | null }) {
   return (
     <VectorSource
       key={`${def.id}-${keySuffix}`}
@@ -91,6 +114,14 @@ const SourceLayers = memo(function SourceLayers({
         const layout = { ...(l as { layout?: object }).layout, visibility: isVisible(group, vis) ? 'visible' : 'none' };
         return <Layer key={l.id} {...(l as any)} paint={paint} layout={layout} />;
       })}
+      {/* Picked plot (Download panel) or tapped plot: light-blue fill + blue outline, on top of the plot layers.
+          A plain list, not a <>…</> fragment: VectorSource gives its `source` prop to each direct child. */}
+      {def.id === 'all_features_source' && highlight && [
+        <Layer key="highlight_plot_fill" id="highlight_plot_fill" type="fill" source-layer="all_features" filter={plotFilter(highlight) as any}
+          paint={{ 'fill-color': '#0b4aa2', 'fill-opacity': 0.12 }} />,
+        <Layer key="highlight_plot_line" id="highlight_plot_line" type="line" source-layer="all_features" filter={plotFilter(highlight) as any}
+          paint={{ 'line-color': '#0b4aa2', 'line-width': 2.5 }} />,
+      ]}
     </VectorSource>
   );
 });
@@ -106,7 +137,7 @@ function overlayToGeoJSON(o: ToolOverlay | null): GeoJSON.FeatureCollection {
   if (o.line && o.line.length >= 2) {
     features.push({ type: 'Feature', properties: { kind: 'line' }, geometry: { type: 'LineString', coordinates: o.line } });
   }
-  o.points.forEach((p) => features.push({ type: 'Feature', properties: { kind: 'point' }, geometry: { type: 'Point', coordinates: p } }));
+  if (!o.ab && !o.vertices) o.points.forEach((p) => features.push({ type: 'Feature', properties: { kind: 'point' }, geometry: { type: 'Point', coordinates: p } }));
   o.labels?.forEach((l) => features.push({ type: 'Feature', properties: { kind: 'label', text: l.text }, geometry: { type: 'Point', coordinates: l.coord } }));
   return { type: 'FeatureCollection', features };
 }
@@ -118,6 +149,9 @@ function OverlayLayers({ id, overlay }: { id: string; overlay: ToolOverlay | nul
     <GeoJSONSource id={`ov-${id}`} data={data}>
       <Layer id={`ov-${id}-fill`} type="fill" filter={['==', ['get', 'kind'], 'polygon']}
         paint={{ 'fill-color': color, 'fill-opacity': 0.18 }} />
+      <Layer id={`ov-${id}-casing`} type="line" filter={['==', ['get', 'kind'], 'line']}
+        layout={{ 'line-join': 'round', 'line-cap': 'round' }}
+        paint={{ 'line-color': '#ffffff', 'line-width': overlay?.casing ? 5.5 : 0 }} />
       <Layer id={`ov-${id}-line`} type="line" filter={['==', ['get', 'kind'], 'line']}
         paint={{ 'line-color': color, 'line-width': 2.5, ...(overlay?.dashed ? { 'line-dasharray': [2, 1] } : {}) }} />
       <Layer id={`ov-${id}-pt`} type="circle" filter={['==', ['get', 'kind'], 'point']}
@@ -133,8 +167,6 @@ export const OVERLAY_IDS = ['kml', 'draw', 'measure', 'slope'] as const;
 
 type Props = {
   showUserLocation?: boolean;
-  /** "Get report" on the plot popup started a download */
-  onReport?: () => void;
   /**
    * 'compare': the copy the compare slider shows above its line. The web app (Mobilecompareslider.jsx)
    * clips only the layers from plu1_fill up to geoserver-dp-layer — DP fill/outline, RP fill/outline and
@@ -148,29 +180,39 @@ type Props = {
   compareInitialView?: { center: [number, number]; zoom: number };
 };
 
-export function PlotMap({ showUserLocation, onReport, variant = 'main', compareCameraRef, compareInitialView }: Props) {
-  const { token, headerReady } = useTileAuth();
+export function PlotMap({ showUserLocation, variant = 'main', compareCameraRef, compareInitialView }: Props) {
+  const { token, headerReady, reload } = useTileAuth();
   const { isLoggedIn } = useAuth();
   const m = useMapState();
   const main = variant === 'main';
 
-  // The native map methods (project, unproject, queryRenderedFeatures…) crash on Android with a
+  // The native map methods (project, unproject, queryRenderedFeatures…) crash the app on Android with a
   // NullPointerException when called before the native map exists (MLRNMapView uses mapLibreMap!!).
-  // So the app's m.mapRef is filled only once the style has loaded, and cleared when the map goes away;
-  // until then every caller sees no map and skips its call (they all check for it).
+  // So this map is registered as ready (MapContext) only on events that come from a live native map:
+  // map / style loaded, the first frame after a resume (MapContext marks it not ready in the background,
+  // when Android may rebuild it), a tap or a finished camera move. Unmounting forgets it, only if it is
+  // still this map (another map screen may have registered its own meanwhile).
   const nativeRef = useRef<MapRef | null>(null);
+  const registered = useRef<MapRef | null>(null);
+  const { markMapReady, releaseMap } = m;
+  const ready = useCallback(() => {
+    if (!main || !nativeRef.current) return;
+    registered.current = nativeRef.current;
+    markMapReady(nativeRef.current);
+  }, [main, markMapReady]);
   useEffect(() => {
     if (!main) return;
-    const appRef = m.mapRef;
-    return () => { appRef.current = null; };
-  }, [main, m.mapRef]);
+    const mine = registered;
+    return () => releaseMap(mine.current);
+  }, [main, releaseMap]);
   const satellite = !!m.waybackRelease;
   const vis: VisCtx = { visibility: m.visibility, dp: m.dpVisible };
   // The geopulsea tile sources need the login token (401 without it), so they are not mounted
   // while logged out: no failing requests. The web app shows none of these layers logged out either.
   const authed = isLoggedIn && !!token && headerReady;
   // Contours and tool overlays re-key on login so they are re-added above the tile sources
-  const keySuffix = authed ? 'in' : 'out';
+  // …and on a reload after an expired-token resume (useTileAuth), so refused tiles are asked for again
+  const keySuffix = authed ? `in-${reload}` : 'out';
   // Opens where the user left it (snapshot exists only for logged-in users), else Pune
   const [initialView] = useState(() => (!main && compareInitialView)
     || getRestoredSession().camera
@@ -178,6 +220,7 @@ export function PlotMap({ showUserLocation, onReport, variant = 'main', compareC
 
   const onPress = async (e: any) => {
     const { lngLat, point } = e.nativeEvent as { lngLat: [number, number]; point: [number, number] };
+    ready();   // a tap comes from a live native map
     // Android keeps the keyboard open on taps outside the text box: close it (and the search list)
     Keyboard.dismiss();
     events.mapTap.emit();
@@ -196,7 +239,10 @@ export function PlotMap({ showUserLocation, onReport, variant = 'main', compareC
   return (
     <Map
       ref={main ? nativeRef : undefined}
-      onDidFinishLoadingStyle={main ? () => { m.mapRef.current = nativeRef.current; } : undefined}
+      onDidFinishLoadingStyle={main ? ready : undefined}
+      onDidFinishLoadingMap={main ? ready : undefined}
+      // Only while not ready (after a resume): not on every frame in normal use
+      onDidFinishRenderingFrame={main && !m.mapReady ? ready : undefined}
       // Android: the default GLSurfaceView draws in its own window layer — it ignores the compare clip
       // box (overflow: hidden) and ends up behind the main map. A TextureView clips and stacks like any view.
       androidView={main ? 'surface' : 'texture'}
@@ -214,6 +260,7 @@ export function PlotMap({ showUserLocation, onReport, variant = 'main', compareC
       touchRotate={main}
       onPress={main ? onPress : undefined}
       onRegionDidChange={main ? (e) => {
+        ready();   // a finished camera move comes from a live native map
         const { zoom, center, bearing } = e.nativeEvent;
         m.setCamera(zoom, center);
         m.viewSync.current?.({ center, zoom, bearing });
@@ -264,7 +311,10 @@ export function PlotMap({ showUserLocation, onReport, variant = 'main', compareC
           )}
 
           {authed && AUTH_SOURCES.slice(2).map((def) => (
-            <SourceLayers key={def.id} def={def} vis={vis} opacity={m.opacity} satellite={satellite} keySuffix={keySuffix} />
+            <SourceLayers key={def.id} def={def} vis={vis} opacity={m.opacity} satellite={satellite} keySuffix={keySuffix}
+              // Download panel's picked plot, else the tapped plot (plot card), both as a blue outline
+              highlight={def.id === 'all_features_source' && main
+                ? (m.highlightPlot ?? (m.tool === 'none' ? m.selectedShape?.plot ?? null : null)) : null} />
           ))}
           {/* Contours and tool overlays are re-keyed with the tile sources so that, when the
               sources remount after login, everything is re-added in this (top-most) order */}
@@ -277,13 +327,51 @@ export function PlotMap({ showUserLocation, onReport, variant = 'main', compareC
             <Marker id="slope-arrow" lngLat={m.overlays.slope.arrow.coord} anchor="center">
               <View pointerEvents="none" style={{ transform: [{ rotate: `${m.overlays.slope.arrow.bearing}deg` }] }}>
                 <Svg width={36} height={36} viewBox="0 0 36 36">
-                  <Circle cx={18} cy={18} r={16} fill="#fff" stroke="#ec4899" strokeWidth={2.5} />
-                  <Path d="M18 7 L26 24 L18 20 L10 24 Z" fill="#ec4899" />
-                  <Circle cx={18} cy={18} r={3} fill="#ec4899" />
+                  <Circle cx={18} cy={18} r={16} fill="#fff" stroke="#004aad" strokeWidth={2.5} />
+                  <Path d="M18 7 L26 24 L18 20 L10 24 Z" fill="#004aad" />
+                  <Circle cx={18} cy={18} r={3} fill="#004aad" />
                 </Svg>
               </View>
             </Marker>
           )}
+
+          {/* Elevation / Measure tools: lettered points A, B, C… — the first blue, the newest red (PlotMitra Prototype v2) */}
+          {(['slope', 'measure'] as const).map((id) => {
+            const o = m.overlays[id];
+            if (!o?.ab) return null;
+            const pts = id === 'slope' ? o.points.slice(0, 2) : o.points;
+            return pts.map((p, i) => {
+              const last = pts.length > 1 && i === pts.length - 1;
+              const letter = i < 26 ? String.fromCharCode(65 + i) : String(i + 1);
+              return (
+                <Marker key={`${id}-${i}`} id={`${id}-pt-${i}`} lngLat={p} anchor="center">
+                  <View pointerEvents="none" style={[styles.abPin, { backgroundColor: last ? '#e81515' : '#004aad' }]}>
+                    <Text style={styles.abText}>{letter}</Text>
+                  </View>
+                </Marker>
+              );
+            });
+          })}
+
+          {/* Measure tool (PlotMitra Prototype v2): corners — the first large and filled, the rest small
+              white rings — then the length / area pills on top */}
+          {main && m.overlays.measure?.vertices && m.overlays.measure.points.map((p, i) => (
+            <Marker key={`mv-${i}`} id={`measure-v-${i}`} lngLat={p} anchor="center">
+              <View pointerEvents="none" style={i === 0
+                ? [styles.mvFirst, { backgroundColor: m.overlays.measure!.color }]
+                : [styles.mvDot, { borderColor: m.overlays.measure!.color }]} />
+            </Marker>
+          ))}
+          {main && m.overlays.measure?.pills?.map((l, i) => {
+            const c = m.overlays.measure!.color;
+            return (
+              <Marker key={`mp-${i}`} id={`measure-p-${i}`} lngLat={l.coord} anchor="center">
+                <View pointerEvents="none" style={[l.solid ? styles.mPillSolid : styles.mPill, l.solid ? { backgroundColor: c } : { borderColor: c }]}>
+                  <Text style={[l.solid ? styles.mPillSolidText : styles.mPillText, !l.solid && { color: c }]}>{l.text}</Text>
+                </View>
+              </Marker>
+            );
+          })}
 
           {m.selectedParcel && m.tool === 'none' && (
             <Marker id="parcel-dot" lngLat={[m.selectedParcel.coordinates.lng, m.selectedParcel.coordinates.lat]} anchor="center">
@@ -291,9 +379,11 @@ export function PlotMap({ showUserLocation, onReport, variant = 'main', compareC
             </Marker>
           )}
 
-          {/* "Gut 260, Village · Get report" card above the dot (web: ParcelMapPopup.jsx) */}
-          {m.selectedParcel?.gut && m.tool === 'none' && (
-            <ParcelPopupMarker key={parcelKey(m.selectedParcel)} parcel={m.selectedParcel} isLoggedIn={isLoggedIn} onReport={onReport} />
+          {/* Download panel's picked plot: blue dot in the middle of its outline */}
+          {main && m.highlightPlot && (
+            <Marker id="highlight-dot" lngLat={m.highlightPlot.coord} anchor="center">
+              <View pointerEvents="none" style={styles.highlightDot} />
+            </Marker>
           )}
 
           {m.searchMarker?.pin && (
@@ -330,8 +420,13 @@ export function PlotMap({ showUserLocation, onReport, variant = 'main', compareC
 }
 
 const styles = StyleSheet.create({
+  highlightDot: {
+    width: 14, height: 14, borderRadius: 7, backgroundColor: '#0b4aa2', borderWidth: 2.5, borderColor: '#fff',
+    elevation: 4, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 3, shadowOffset: { width: 0, height: 1 },
+  },
+  // Brand blue, like the plot card and the outline (was purple)
   parcelDot: {
-    width: 16, height: 16, borderRadius: 8, backgroundColor: '#a855f7',
+    width: 16, height: 16, borderRadius: 8, backgroundColor: '#0b4aa2',
     borderWidth: 3, borderColor: '#fff', elevation: 4,
   },
   pinWrap: { alignItems: 'center' },
@@ -345,4 +440,21 @@ const styles = StyleSheet.create({
   pinTitle: { fontSize: 13, fontWeight: '700', color: '#111827' },
   pinSub: { fontSize: 11, color: '#6b7280', marginTop: 2 },
   pin: { width: 18, height: 18, borderRadius: 9, borderWidth: 3, borderColor: '#fff', elevation: 4 },
+  abPin: {
+    width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: '#fff', alignItems: 'center', justifyContent: 'center',
+    elevation: 4, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 3, shadowOffset: { width: 0, height: 1 },
+  },
+  abText: { fontSize: 11, fontFamily: fonts.bold, color: '#fff', includeFontPadding: false },
+  mvFirst: {
+    width: 16, height: 16, borderRadius: 8, borderWidth: 2, borderColor: '#fff',
+    elevation: 3, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 2, shadowOffset: { width: 0, height: 1 },
+  },
+  mvDot: {
+    width: 12, height: 12, borderRadius: 6, borderWidth: 2, backgroundColor: '#fff',
+    elevation: 3, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 2, shadowOffset: { width: 0, height: 1 },
+  },
+  mPill: { backgroundColor: '#fff', borderWidth: 1, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1, elevation: 2 },
+  mPillText: { fontSize: 9, fontFamily: fonts.bold, includeFontPadding: false },
+  mPillSolid: { borderRadius: 4, paddingHorizontal: 7, paddingVertical: 3, elevation: 3 },
+  mPillSolidText: { fontSize: 11, fontFamily: fonts.bold, color: '#fff', includeFontPadding: false },
 });

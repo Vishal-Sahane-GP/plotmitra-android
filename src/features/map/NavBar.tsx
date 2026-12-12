@@ -1,8 +1,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
-import { Lightbulb } from 'lucide-react-native';
-import { Gradient } from '@/components/Gradient';
+import { Crown, Lightbulb } from 'lucide-react-native';
 import { fonts } from '@/lib/fonts';
 
 // Bottom navigation as in plotmitrafront (MobileInterface.jsx: CurvedNavBg, TabButton, Premium FAB)
@@ -13,7 +12,13 @@ const SHINE_W = 42;
 
 export type NavTab = 'rasters' | 'download' | 'slope' | 'pdf';
 
-type TabDef = { id: NavTab; label: string; color: string; from: string; to: string; delay: number; icon: (active: boolean) => ReactNode };
+type TabDef = { id: NavTab; label: string; delay: number; icon: (active: boolean) => ReactNode };
+
+// PlotMitra Prototype v2: grey tabs; the selected one blue on a light-blue round pill
+const TAB_GREY = '#5b6b82';
+const TAB_BLUE = '#004aad';
+const TAB_PILL = '#e6eefa';
+const tabColor = (active: boolean) => (active ? TAB_BLUE : TAB_GREY);
 
 function StrokeIcon({ d, color }: { d: string; color: string }) {
   return (
@@ -27,12 +32,12 @@ const DOWNLOAD = 'M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4
 const SLOPE = 'M3 17l4-8 4 4 4-6 4 10';
 
 // Order (user's choice): Insights and Download swapped; Elevation profile took Satellite's slot
-// (Satellite moved to the map buttons). Colours and entry delays stay with the slot.
+// (Satellite moved to the map buttons). Entry delays stay with the slot.
 const TABS: TabDef[] = [
-  { id: 'rasters', label: 'DP Layers', color: '#7c3aed', from: '#7c3aed', to: '#a855f7', delay: 50, icon: (a) => <StrokeIcon d={LAYERS} color={a ? '#fff' : '#7c3aed'} /> },
-  { id: 'pdf', label: 'Insights', color: '#f59e0b', from: '#f59e0b', to: '#fbbf24', delay: 120, icon: (a) => <PulsingBulb active={a} /> },
-  { id: 'slope', label: 'Elevation', color: '#ec4899', from: '#ec4899', to: '#f9a8d4', delay: 260, icon: (a) => <StrokeIcon d={SLOPE} color={a ? '#fff' : '#ec4899'} /> },
-  { id: 'download', label: 'Download', color: '#2563eb', from: '#2563eb', to: '#60a5fa', delay: 190, icon: (a) => <StrokeIcon d={DOWNLOAD} color={a ? '#fff' : '#2563eb'} /> },
+  { id: 'rasters', label: 'DP Layers', delay: 50, icon: (a) => <StrokeIcon d={LAYERS} color={tabColor(a)} /> },
+  { id: 'pdf', label: 'Insights', delay: 120, icon: (a) => <PulsingBulb active={a} /> },
+  { id: 'slope', label: 'Elevation', delay: 260, icon: (a) => <StrokeIcon d={SLOPE} color={tabColor(a)} /> },
+  { id: 'download', label: 'Download', delay: 190, icon: (a) => <StrokeIcon d={DOWNLOAD} color={tabColor(a)} /> },
 ];
 
 /** Springs up from below when the bar first appears */
@@ -64,7 +69,7 @@ function PulsingBulb({ active }: { active: boolean }) {
   }, [active, v]);
   return (
     <Animated.View style={{ transform: [{ scale: v }] }}>
-      <Lightbulb size={20} color={active ? '#fff' : '#f59e0b'} strokeWidth={2} />
+      <Lightbulb size={20} color={tabColor(active)} strokeWidth={2} />
     </Animated.View>
   );
 }
@@ -76,10 +81,10 @@ function TabButton({ tab, active, onPress }: { tab: TabDef; active: boolean; onP
       {({ pressed }) => (
         <Animated.View style={[s.tabInner, entry, pressed && { transform: [{ scale: 0.72 }] }]}>
           <View style={s.iconWrap}>
-            {active && <View style={s.activePill}><Gradient from={tab.from} to={tab.to} /></View>}
+            {active && <View style={s.activePill} />}
             <View style={{ padding: 4, transform: [{ scale: active ? 1.15 : 1 }] }}>{tab.icon(active)}</View>
           </View>
-          <Text style={[s.label, { color: active ? tab.color : '#9ca3af' }]}>{tab.label}</Text>
+          <Text style={[s.label, { color: tabColor(active) }]}>{tab.label}</Text>
         </Animated.View>
       )}
     </Pressable>
@@ -102,6 +107,8 @@ function useReduceMotion() {
 // and the shimmer play a few times after the bar appears, then rest. Nothing moves with "Remove animations" on.
 const WIGGLES = 3;
 const SHINES = 3;
+// Premium button: solid red with a white crown; colour and soft ring from PlotMitra Prototype v2
+const PREMIUM_RED = '#e81515';
 
 function PremiumFab({ onPress }: { onPress: () => void }) {
   const entry = useEntry(150, { y: 32, scale: 0.4 });
@@ -139,15 +146,16 @@ function PremiumFab({ onPress }: { onPress: () => void }) {
   const wave = (v: Animated.Value) => v.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 1, 0] });
   return (
     <Animated.View style={[s.fabWrap, entry]}>
-      <Animated.View pointerEvents="none" style={[s.ring, { backgroundColor: 'rgba(168,85,247,0.35)',
+      {/* Design: a soft 5px red ring around the button */}
+      <View pointerEvents="none" style={s.softRing} />
+      <Animated.View pointerEvents="none" style={[s.ring, { backgroundColor: 'rgba(232,21,21,0.35)',
         opacity: wave(ring).interpolate({ inputRange: [0, 1], outputRange: [0.4, 0] }),
         transform: [{ scale: wave(ring).interpolate({ inputRange: [0, 1], outputRange: [1, 1.55] }) }] }]} />
-      <Animated.View pointerEvents="none" style={[s.ring, { backgroundColor: 'rgba(168,85,247,0.2)',
+      <Animated.View pointerEvents="none" style={[s.ring, { backgroundColor: 'rgba(232,21,21,0.2)',
         opacity: wave(ring2).interpolate({ inputRange: [0, 1], outputRange: [0.18, 0] }),
         transform: [{ scale: wave(ring2).interpolate({ inputRange: [0, 1], outputRange: [1, 1.9] }) }] }]} />
       <Pressable onPress={onPress} accessibilityLabel="Premium"
         style={({ pressed }) => [s.fab, pressed && { transform: [{ scale: 0.86 }] }]}>
-        <Gradient />
         {/* web: linear-gradient(90deg, transparent, rgba(255,255,255,0.4), transparent), x -100% → 100% */}
         <Animated.View pointerEvents="none" style={[s.shine, {
           transform: [{ translateX: shine.interpolate({ inputRange: [0, 1], outputRange: [-SHINE_W, SHINE_W] }) }],
@@ -163,8 +171,10 @@ function PremiumFab({ onPress }: { onPress: () => void }) {
             <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${shineId})`} />
           </Svg>
         </Animated.View>
-        <Animated.Text style={{ fontSize: 18, transform: [{ rotate: wiggle.interpolate({
-          inputRange: [0, 0.25, 0.5, 0.75, 1], outputRange: ['-8deg', '8deg', '-8deg', '8deg', '0deg'] }) }] }}>👑</Animated.Text>
+        <Animated.View style={{ transform: [{ rotate: wiggle.interpolate({
+          inputRange: [0, 0.25, 0.5, 0.75, 1], outputRange: ['-8deg', '8deg', '-8deg', '8deg', '0deg'] }) }] }}>
+          <Crown size={20} color="#fff" strokeWidth={2.4} />
+        </Animated.View>
       </Pressable>
     </Animated.View>
   );
@@ -178,7 +188,7 @@ export function NavBar({ active, onTab, onPremium, bottomInset }: {
       <Svg viewBox="0 0 375 58" preserveAspectRatio="none" style={[StyleSheet.absoluteFill, { height: NAV_H }]}>
         <Path d="M0,16 Q0,0 16,0 L152,0 Q159,0 163,6 C167,13 172,20 187.5,20 C203,20 208,13 212,6 Q216,0 223,0 L359,0 Q375,0 375,16 L375,58 L0,58 Z" fill="#fff" />
         <Path d="M0,16 Q0,0 16,0 L152,0 Q159,0 163,6 C167,13 172,20 187.5,20 C203,20 208,13 212,6 Q216,0 223,0 L359,0 Q375,0 375,16"
-          fill="none" stroke="rgba(139,92,246,0.25)" strokeWidth={1.5} />
+          fill="none" stroke="rgba(0,74,173,0.14)" strokeWidth={1.5} />
       </Svg>
       {bottomInset > 0 && <View style={[s.insetFill, { height: bottomInset }]} />}
       <View style={s.row}>
@@ -201,17 +211,18 @@ const s = StyleSheet.create({
   tab: { flex: 1 },
   tabInner: { alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 6, gap: 3 },
   iconWrap: { alignItems: 'center', justifyContent: 'center' },
-  // web: absolute rounded-full, inset -6px -10px around the icon
-  activePill: { position: 'absolute', top: -6, bottom: -6, left: -10, right: -10, borderRadius: 999, overflow: 'hidden' },
+  // Design: light-blue round pill, 4px around the padded icon (28 + 2 × 4 = 36)
+  activePill: { position: 'absolute', top: -4, bottom: -4, left: -4, right: -4, borderRadius: 999, backgroundColor: TAB_PILL },
   label: { fontSize: 9, fontFamily: fonts.bold, letterSpacing: 0.3 },
   center: { width: 76, alignItems: 'center' },
   fabWrap: { marginTop: -FAB_RISE, marginBottom: 6, alignItems: 'center', justifyContent: 'center' },
   ring: { position: 'absolute', width: 48, height: 48, borderRadius: 24 },
+  softRing: { position: 'absolute', width: 58, height: 58, borderRadius: 29, backgroundColor: 'rgba(232,21,21,0.1)' },
   fab: {
     width: 48, height: 48, borderRadius: 24, borderWidth: 3, borderColor: '#fff', overflow: 'hidden',
-    alignItems: 'center', justifyContent: 'center', elevation: 10, backgroundColor: '#a855f7',
+    alignItems: 'center', justifyContent: 'center', elevation: 10, backgroundColor: PREMIUM_RED,
   },
   // Full inner width of the button (48 minus the 3px border on each side)
   shine: { position: 'absolute', top: 0, bottom: 0, left: 0, width: SHINE_W },
-  premium: { fontSize: 9, fontFamily: fonts.bold, color: '#a855f7', paddingBottom: 6, letterSpacing: 0.3 },
+  premium: { fontSize: 9, fontFamily: fonts.bold, color: PREMIUM_RED, paddingBottom: 6, letterSpacing: 0.3 },
 });

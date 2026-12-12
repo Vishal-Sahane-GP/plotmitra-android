@@ -1,9 +1,11 @@
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { AccessibilityInfo, Animated, Easing, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/auth/AuthContext';
-import { BRAND_BLUE, BRAND_RED, TEXT_DARK, TEXT_MUTED } from '@/lib/config';
+import { BRAND_BLUE, BRAND_RED, TEXT_DARK } from '@/lib/config';
 import { fonts } from '@/lib/fonts';
+import { useSplashLeft } from '@/lib/splashState';
 
 // Pin layers fill their box; without explicit size Android draws them at their pixel size
 const MARK = { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' } as const;
@@ -12,11 +14,42 @@ const POINTS: [string, string][] = [
   ['DP & Regional Plan overlays on satellite', BRAND_BLUE],
   ['7/12 owner details in one tap', BRAND_BLUE],
   ['Client-ready PDF reports', BRAND_RED],
+  ['Export and share with others', BRAND_RED],
 ];
+
+// Fade-in (PlotMitra Prototype v2 `wIn`): each part fades in while sliding up 8px, 0.5s, one after another
+const FADE_DELAYS = [250, 330, 410, 490, 570]; // logo, title, description, points, button
+const FADE_EASING = Easing.bezier(0.2, 0.8, 0.2, 1);
+
+function useFadeIn() {
+  const [values] = useState(() => FADE_DELAYS.map(() => new Animated.Value(0)));
+  // Starts when the splash starts fading out (at once if it is already gone, e.g. after log-out)
+  const splashLeft = useSplashLeft();
+  useEffect(() => {
+    if (!splashLeft) return;
+    let anim: Animated.CompositeAnimation | null = null;
+    let alive = true;
+    // Android "Remove animations": show everything at once
+    AccessibilityInfo.isReduceMotionEnabled().catch(() => false).then((reduce) => {
+      if (!alive) return;
+      if (reduce) { values.forEach((v) => v.setValue(1)); return; }
+      anim = Animated.parallel(values.map((v, i) => Animated.timing(v, {
+        toValue: 1, duration: 500, delay: FADE_DELAYS[i], easing: FADE_EASING, useNativeDriver: true,
+      })));
+      anim.start();
+    });
+    return () => { alive = false; anim?.stop(); };
+  }, [values, splashLeft]);
+  return values.map((v) => ({
+    opacity: v,
+    transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }) }],
+  }));
+}
 
 export default function Welcome() {
   const insets = useSafeAreaInsets();
   const { dismissWelcome } = useAuth();
+  const fade = useFadeIn();
 
   const explore = () => {
     dismissWelcome();
@@ -26,29 +59,34 @@ export default function Welcome() {
   return (
     <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom + 24 }]}>
       <View style={styles.body}>
-        <View style={styles.mark} accessibilityLabel="PlotMitra logo">
+        <Animated.View style={[styles.mark, fade[0]]} accessibilityLabel="PlotMitra logo">
           <Image source={require('../../assets/images/sky-mark-red.png')} style={MARK} resizeMode="contain" />
           <Image source={require('../../assets/images/sky-mark-blue.png')} style={MARK} resizeMode="contain" />
-        </View>
+        </Animated.View>
 
-        <Text style={styles.title}>Every plot,{'\n'}decoded.</Text>
-        <Text style={styles.subtitle}>
-          Zoning, owners, ready reckoner rates and restrictions for any gut in Maharashtra.
-        </Text>
+        <Animated.Text style={[styles.title, fade[1]]}>
+          <Text style={{ color: BRAND_BLUE }}>Every plot,</Text>{'\n'}
+          <Text style={{ color: BRAND_RED }}>decoded.</Text>
+        </Animated.Text>
+        <Animated.Text style={[styles.subtitle, fade[2]]}>
+          DP Zoning, FSI, Challan Calculations, Survey Number boundaries, Ready Reckoner rates and many more layers for any location in Maharashtra.
+        </Animated.Text>
 
-        <View style={styles.points}>
+        <Animated.View style={[styles.points, fade[3]]}>
           {POINTS.map(([text, color]) => (
             <View key={text} style={styles.point}>
               <View style={[styles.dot, { backgroundColor: color }]} />
-              <Text style={styles.pointText}>{text}</Text>
+              <Text style={[styles.pointText, { color }]}>{text}</Text>
             </View>
           ))}
-        </View>
+        </Animated.View>
       </View>
 
-      <Pressable onPress={explore} style={({ pressed }) => [styles.button, pressed && { opacity: 0.9 }]}>
-        <Text style={styles.buttonText}>Explore the map</Text>
-      </Pressable>
+      <Animated.View style={fade[4]}>
+        <Pressable onPress={explore} style={({ pressed }) => [styles.button, pressed && { opacity: 0.9 }]}>
+          <Text style={styles.buttonText}>Explore the map</Text>
+        </Pressable>
+      </Animated.View>
     </View>
   );
 }
@@ -58,7 +96,8 @@ const styles = StyleSheet.create({
   body: { flex: 1, justifyContent: 'center', paddingBottom: '12%' },
   mark: { width: 40, height: 64 },
   title: { marginTop: 28, fontSize: 32, lineHeight: 37, fontFamily: fonts.extrabold, color: TEXT_DARK, maxWidth: 320 },
-  subtitle: { marginTop: 12, fontSize: 16, lineHeight: 25, fontFamily: fonts.regular, color: TEXT_MUTED, maxWidth: 290 },
+  // Design: 15 / 22, #3a4866
+  subtitle: { marginTop: 12, fontSize: 15, lineHeight: 22, fontFamily: fonts.regular, color: '#3a4866', maxWidth: 320 },
   points: { marginTop: 24, gap: 12, maxWidth: 320 },
   point: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   dot: { width: 8, height: 8, borderRadius: 4 },

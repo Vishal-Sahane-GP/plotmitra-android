@@ -2,8 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { Bookmark as BookmarkIcon, Check, ChevronDown, ChevronLeft, ChevronRight, Layers, X } from 'lucide-react-native';
-import { Sheet } from '@/components/ui';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Lock, X } from 'lucide-react-native';
+import { Handle, Sheet } from '@/components/ui';
 import { Gradient } from '@/components/Gradient';
 import { useAuth } from '@/auth/AuthContext';
 import { API_ROOT } from '@/lib/config';
@@ -19,16 +19,18 @@ import { LoginGate } from '@/features/insights/LandInsightsSheet';
 // The bottom sheets of the Play Store app (plotmitrafront `version1`, MobileInterface.jsx):
 // "Development Plans" (DP Layers tab), "My Profile" (☰ in the search bar) and "My Bookmarks" (bookmark button).
 
-/** Shared shell: dimmed backdrop, white sheet up to 82% high, grey handle, light purple title bar */
-function ClassicSheet({ visible, title, icon, onClose, children }: { visible: boolean; title: string; icon?: ReactNode; onClose: () => void; children: ReactNode }) {
+const BLUE = '#0b4aa2';
+const UPGRADE_RED = '#e3262d';
+
+/** Shared shell: dimmed backdrop, white sheet up to 82% high, grey handle, white title bar with a divider (PlotMitra Prototype v2) */
+function ClassicSheet({ visible, title, onClose, children }: { visible: boolean; title: string; onClose: () => void; children: ReactNode }) {
   const insets = useSafeAreaInsets();
   return (
-    <Sheet visible={visible} onClose={onClose} bottom={0} maxHeight="82%" zIndex={60} elevation={26} style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#f3f4f6' }}>
-      {/* Gradient header, same look and size as the Measure Tool */}
+    <Sheet visible={visible} onClose={onClose} bottom={0} maxHeight="82%" zIndex={60} elevation={26} style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#f3f4f6', backgroundColor: '#fff' }}>
+      <Handle />
       <View style={s.header}>
-        <Gradient />
-        <View style={s.headLeft}>{icon}<Text style={s.title}>{title}</Text></View>
-        <Pressable onPress={onClose} hitSlop={8} style={s.close} accessibilityLabel="Close"><X size={16} color="rgba(255,255,255,0.8)" strokeWidth={2.2} /></Pressable>
+        <Text style={s.title}>{title}</Text>
+        <Pressable onPress={onClose} hitSlop={8} style={s.close} accessibilityLabel="Close"><X size={20} color="#4a5260" strokeWidth={2} /></Pressable>
       </View>
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 8 }} keyboardShouldPersistTaps="handled">
         {children}
@@ -37,11 +39,11 @@ function ClassicSheet({ visible, title, icon, onClose, children }: { visible: bo
   );
 }
 
-/** Purple checkbox (web: input type=checkbox accent-purple-600) */
+/** Brand-blue checkbox (PlotMitra Prototype v2) */
 function CheckBox({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
   return (
     <Pressable onPress={() => onChange(!value)} hitSlop={10}
-      style={[s.checkbox, value && { backgroundColor: '#9333ea', borderColor: '#9333ea' }]}>
+      style={[s.checkbox, value && { backgroundColor: BLUE, borderColor: BLUE }]}>
       {value && <Check size={12} color="#fff" strokeWidth={3.5} />}
     </Pressable>
   );
@@ -50,7 +52,7 @@ function CheckBox({ value, onChange }: { value: boolean; onChange: (v: boolean) 
 /** Small 32×16 switch used for the overlay sub-layers */
 function MiniSwitch({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
   return (
-    <Pressable onPress={() => onChange(!value)} hitSlop={8} style={[s.miniTrack, { backgroundColor: value ? '#a855f7' : '#d1d5db' }]}>
+    <Pressable onPress={() => onChange(!value)} hitSlop={8} style={[s.miniTrack, { backgroundColor: value ? BLUE : '#d1d5db' }]}>
       <View style={[s.miniKnob, { left: value ? 18 : 2 }]} />
     </Pressable>
   );
@@ -62,21 +64,32 @@ const Swatch = ({ colors, size = 16, radius = 4 }: { colors: string[]; size?: nu
     : <View style={{ width: size, height: size, borderRadius: radius, backgroundColor: colors[0] }} />
 );
 
-const OVERLAY_ROWS: { key: keyof LayerVisibility; name: string; colors: string[] }[] = [
-  { key: 'redlineBlueline', name: 'Redline Blueline', colors: ['#ef4444', '#3b82f6'] },
-  { key: 'congestedArea', name: 'Congested Area', colors: ['#f97316'] },
-  { key: 'hillStation', name: 'Hill Station', colors: ['#22c55e'] },
-  { key: 'todZones', name: 'TOD Zones', colors: ['#f43f5e'] },
-  { key: 'riverMh', name: 'River MH', colors: ['#42A5F5'] },
-  { key: 'waterbody', name: 'Water Body', colors: ['#00897B'] },
-  { key: 'authorities', name: 'Maharashtra Authorities', colors: ['#7b2cbf'] },
+/**
+ * Overlay sample, drawn like the layer on the map (layers.ts), in the design's style (PlotMitra Prototype v2):
+ * see-through fill + border, a dashed border (TOD Zones), or red / blue lines (Redline Blueline).
+ */
+type SampleStyle = { fill: string; border: string; dashed?: boolean; lines?: [string, string] };
+
+const OVERLAY_ROWS: { key: keyof LayerVisibility; name: string; sample: SampleStyle }[] = [
+  { key: 'redlineBlueline', name: 'Redline Blueline', sample: { fill: '#fff', border: '#e6e9ee', lines: ['#ef4444', '#3b82f6'] } },
+  { key: 'congestedArea', name: 'Congested Area', sample: { fill: 'rgba(249,115,22,0.5)', border: 'rgba(249,115,22,0.5)' } },
+  { key: 'hillStation', name: 'Hill Station', sample: { fill: 'rgba(34,197,94,0.5)', border: '#22c55e' } },
+  { key: 'todZones', name: 'TOD Zones', sample: { fill: '#fff', border: '#be123c', dashed: true } },
+  { key: 'riverMh', name: 'River MH', sample: { fill: 'rgba(66,165,245,0.5)', border: '#1565c0' } },
+  { key: 'waterbody', name: 'Water Body', sample: { fill: 'rgba(0,137,123,0.5)', border: '#004d40' } },
+  // Outline only on the map, purple for Municipal Corporations
+  { key: 'authorities', name: 'Maharashtra Authorities', sample: { fill: '#fff', border: '#7b2cbf' } },
 ];
 
-/** Redline Blueline shows two separate squares, the rest one */
-function OverlaySwatch({ colors, size }: { colors: string[]; size: number }) {
+function OverlaySwatch({ sample, size }: { sample: SampleStyle; size: number }) {
+  const line = Math.max(1.5, size / 7);
   return (
-    <View style={{ flexDirection: 'row', gap: size > 10 ? 4 : 2 }}>
-      {colors.map((c) => <View key={c} style={{ width: size, height: size, borderRadius: 2, backgroundColor: c }} />)}
+    <View style={{
+      width: size, height: size, borderRadius: 3, borderWidth: size > 10 ? 1.5 : 1.2,
+      borderColor: sample.border, borderStyle: sample.dashed ? 'dashed' : 'solid', backgroundColor: sample.fill,
+      justifyContent: 'center', gap: size / 6, paddingHorizontal: 1, overflow: 'hidden',
+    }}>
+      {sample.lines?.map((c) => <View key={c} style={{ height: line, borderRadius: line / 2, backgroundColor: c }} />)}
     </View>
   );
 }
@@ -98,55 +111,52 @@ export function ClassicDpSheet({ visible, onClose }: { visible: boolean; onClose
   );
 
   return (
-    <ClassicSheet visible={visible} title="Development Plans" icon={<Layers size={16} color="#fff" />} onClose={onClose}>
+    <ClassicSheet visible={visible} title="Development Plans" onClose={onClose}>
       <View style={{ padding: 20, gap: 8 }}>
-        {row('DP Layers', m.dpVisible, m.setDpVisible, undefined, true)}
+        {/* Empty swatch space so the names line up with the rows below (design) */}
+        {row('DP Layers', m.dpVisible, m.setDpVisible, <View style={{ width: 16 }} />)}
         {row('Regional Plan', m.visibility.rp, (v) => m.setLayer('rp', v), <Swatch colors={['#4ade80', '#60a5fa']} />)}
         {row('Contour Lines', m.visibility.contour, (v) => m.setLayer('contour', v), <Swatch colors={['#c17a3a']} />)}
         {row('Admin Boundaries', m.visibility.allFeatures, (v) => m.setLayer('allFeatures', v), <Swatch colors={['#ff6600']} />)}
 
-        {/* Overlay group — faded and covered by the upgrade card for non-Pro users (web: blur-sm) */}
+        {/* Overlay group: Pro → the layer switches; otherwise the "Upgrade to Pro" card (design) */}
         <View style={s.group}>
-          <View style={!pro && s.lockedBehind} pointerEvents={pro ? 'auto' : 'none'}>
-            <Pressable onPress={() => setGroupOpen(!groupOpen)} style={s.groupHead}>
+          <Pressable onPress={() => setGroupOpen(!groupOpen)} style={s.groupHead}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              {pro && <CheckBox value={allOn} onChange={(v) => OVERLAY_ROWS.forEach((o) => m.setLayer(o.key, v))} />}
+              <Text style={s.groupTitle}>Overlay</Text>
+            </View>
+            <ChevronDown size={16} color="#6b7380" style={{ transform: [{ rotate: groupOpen ? '180deg' : '0deg' }] }} />
+          </Pressable>
+          {groupOpen && (pro ? OVERLAY_ROWS.map((o) => (
+            <View key={o.key} style={s.subRow}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <CheckBox value={allOn} onChange={(v) => OVERLAY_ROWS.forEach((o) => m.setLayer(o.key, v))} />
-                <Text style={[s.layerText, { fontFamily: fonts.semibold }]}>Overlay</Text>
+                <OverlaySwatch sample={o.sample} size={14} />
+                <Text style={s.layerText}>{o.name}</Text>
               </View>
-              <ChevronDown size={16} color="#9ca3af" style={{ transform: [{ rotate: groupOpen ? '180deg' : '0deg' }] }} />
-            </Pressable>
-            {groupOpen && OVERLAY_ROWS.map((o) => (
-              <View key={o.key} style={s.subRow}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <OverlaySwatch colors={o.colors} size={12} />
-                  <Text style={s.layerText}>{o.name}</Text>
-                </View>
-                <MiniSwitch value={m.visibility[o.key]} onChange={(v) => m.setLayer(o.key, v)} />
-              </View>
-            ))}
-          </View>
-
-          {!pro && (
+              <MiniSwitch value={m.visibility[o.key]} onChange={(v) => m.setLayer(o.key, v)} />
+            </View>
+          )) : (
             <View style={s.lockCard}>
-              <Text style={{ fontSize: 18 }}>🔒</Text>
-              <Text style={s.lockText}>Upgrade to <Text style={{ color: '#9333ea', fontFamily: fonts.bold }}>Pro</Text> to unlock Overlay layers</Text>
+              <View style={s.lockIcon}><Lock size={16} color={BLUE} strokeWidth={2.2} /></View>
+              <Text style={s.lockText}>Upgrade to <Text style={{ color: BLUE, fontFamily: fonts.bold }}>Pro</Text> to unlock Overlay layers</Text>
               <View style={s.lockGrid}>
                 {OVERLAY_ROWS.map((o) => (
                   <View key={o.key} style={s.lockCell}>
-                    <View style={s.lockSwatch}><OverlaySwatch colors={o.colors} size={10} /></View>
+                    <View style={s.lockSwatch}><OverlaySwatch sample={o.sample} size={12} /></View>
                     <Text style={s.lockItem} numberOfLines={1}>{o.name}</Text>
                   </View>
                 ))}
               </View>
-              <Pressable style={s.gradBtn} onPress={() => {
-                if (!isLoggedIn) { onClose(); events.openLogin.emit(); return; }
-                events.openPayment.emit();
-              }}>
-                <Gradient />
-                <Text style={s.gradBtnText}>{isLoggedIn ? 'Upgrade to Pro 👑' : 'Login to Continue'}</Text>
+              <Pressable style={({ pressed }) => [s.lockBtn, { backgroundColor: isLoggedIn ? UPGRADE_RED : BLUE }, pressed && { opacity: 0.9 }]}
+                onPress={() => {
+                  if (!isLoggedIn) { onClose(); events.openLogin.emit(); return; }
+                  events.openPayment.emit();
+                }}>
+                <Text style={s.lockBtnText}>{isLoggedIn ? 'Upgrade to Pro' : 'Login to Continue'}</Text>
               </Pressable>
             </View>
-          )}
+          ))}
         </View>
       </View>
     </ClassicSheet>
@@ -172,26 +182,29 @@ export function MyPropertiesSection({ visible }: { visible: boolean }) {
   const [total, setTotal] = useState(0);
   const [expanded, setExpanded] = useState<number | null>(null);
 
-  const load = async (n: number) => {
-    setLoading(true); setError(null);
-    try {
-      const res = await api<{ data: { properties: Property[]; total_pages: number; total: number } }>(
-        `${API_ROOT}/property-documents/my-properties?page=${n}&limit=5`);
-      setItems(res.data?.properties || []);
-      setPages(res.data?.total_pages || 1);
-      setTotal(res.data?.total || 0);
-    } catch {
-      setError('Could not load uploads.');
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Fetches page n and shows it (the caller has already shown "loading")
+  const fetchPage = (n: number) =>
+    api<{ data: { properties: Property[]; total_pages: number; total: number } }>(
+      `${API_ROOT}/property-documents/my-properties?page=${n}&limit=5`)
+      .then((res) => {
+        setItems(res.data?.properties || []);
+        setPages(res.data?.total_pages || 1);
+        setTotal(res.data?.total || 0);
+      })
+      .catch(() => { setError('Could not load uploads.'); })
+      .finally(() => { setLoading(false); });
+  const load = (n: number) => { setLoading(true); setError(null); fetchPage(n); };
 
-  // Page 1 every time the page opens (web: fetchFiles(1) when the profile opens)
+  // Page 1 every time the page opens (web: fetchFiles(1) when the profile opens): the page number
+  // and "loading" in the same render (no extra render from an effect), the fetch in the effect
+  const [wasVisible, setWasVisible] = useState(false);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) { setPage(1); setLoading(true); setError(null); }
+  }
   useEffect(() => {
     if (!visible) return;
-    setPage(1);
-    load(1);
+    fetchPage(1);
   }, [visible]);
 
   const go = (n: number) => { setPage(n); load(n); };
@@ -281,12 +294,16 @@ export function ClassicBookmarksSheet({ visible, onClose, onSelect }: { visible:
   const [editing, setEditing] = useState<number | null>(null);
   const [name, setName] = useState('');
 
-  // Fresh from the server every time the sheet opens
+  // Fresh from the server every time the sheet opens. "Loading" is set in the same render (no extra
+  // render from an effect); null: also runs on the first render, as the effect did.
+  const [was, setWas] = useState<{ visible: boolean; isLoggedIn: boolean } | null>(null);
+  if (!was || visible !== was.visible || isLoggedIn !== was.isLoggedIn) {
+    setWas({ visible, isLoggedIn });
+    if (visible) setLoading(isLoggedIn);
+  }
   useEffect(() => {
-    if (!visible) return;
-    if (!isLoggedIn) { setLoading(false); return; }
+    if (!visible || !isLoggedIn) return;
     let alive = true;
-    setLoading(true);
     fetchBookmarks().then((l) => { if (alive) { setList([...l]); setLoading(false); } });
     return () => { alive = false; };
   }, [visible, isLoggedIn]);
@@ -309,7 +326,7 @@ export function ClassicBookmarksSheet({ visible, onClose, onSelect }: { visible:
   } else if (loading) {
     body = (
       <View style={{ alignItems: 'center', gap: 12, paddingVertical: 48 }}>
-        <ActivityIndicator size="large" color="#a855f7" />
+        <ActivityIndicator size="large" color={BLUE} />
         <Text style={s.muted}>Loading bookmarks...</Text>
       </View>
     );
@@ -318,7 +335,7 @@ export function ClassicBookmarksSheet({ visible, onClose, onSelect }: { visible:
       <View style={{ alignItems: 'center', gap: 12, paddingVertical: 40, paddingHorizontal: 16 }}>
         <View style={s.emptyIcon}>
           <Svg width={28} height={28} viewBox="0 0 24 24" fill="none">
-            <Path stroke="#d8b4fe" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" />
+            <Path stroke="#9db8df" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" />
           </Svg>
         </View>
         <View style={{ alignItems: 'center' }}>
@@ -345,9 +362,9 @@ export function ClassicBookmarksSheet({ visible, onClose, onSelect }: { visible:
             <Text style={[s.muted, { textAlign: 'center', paddingVertical: 24 }]}>No bookmarks match &quot;{query}&quot;</Text>
           ) : filtered.map((b) => (
             <Pressable key={b.id} onPress={() => { if (editing !== b.id) { onSelect(b); onClose(); } }}
-              style={({ pressed }) => [s.bm, pressed && { borderColor: '#d8b4fe', backgroundColor: '#fcfaff' }]}>
+              style={({ pressed }) => [s.bm, pressed && { borderColor: '#cfdcf0', backgroundColor: '#f8fbff' }]}>
               <View style={s.bmIcon}>
-                <Svg width={16} height={16} viewBox="0 0 24 24"><Path fill="#a855f7" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" /></Svg>
+                <Svg width={16} height={16} viewBox="0 0 24 24"><Path fill={BLUE} d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" /></Svg>
               </View>
               <View style={{ flex: 1, minWidth: 0 }}>
                 {editing === b.id ? (
@@ -380,36 +397,35 @@ export function ClassicBookmarksSheet({ visible, onClose, onSelect }: { visible:
     );
   }
 
-  return <ClassicSheet visible={visible} title="My Bookmarks" icon={<BookmarkIcon size={16} color="#fff" />} onClose={onClose}>{body}</ClassicSheet>;
+  return <ClassicSheet visible={visible} title="My Bookmarks" onClose={onClose}>{body}</ClassicSheet>;
 }
 
 const s = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, overflow: 'hidden' },
-  headLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  title: { color: '#fff', fontSize: 14, fontFamily: fonts.bold },
+  header: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, paddingTop: 6, paddingBottom: 14,
+    borderBottomWidth: 1, borderBottomColor: '#eef0f3',
+  },
+  title: { color: '#14181f', fontSize: 17, fontFamily: fonts.bold },
   close: { borderRadius: 999 },
 
-  checkbox: { width: 16, height: 16, borderRadius: 3, borderWidth: 1.5, borderColor: '#9ca3af', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
-  layerRow: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 16, borderRadius: 12, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#fff' },
+  checkbox: { width: 18, height: 18, borderRadius: 4, borderWidth: 1.5, borderColor: '#9aa1ab', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  layerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 12, borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#fff' },
   layerText: { fontSize: 14, fontFamily: fonts.semibold, color: '#374151' },
-  group: { marginTop: 4, borderWidth: 1, borderColor: '#e5e7eb', borderRadius: 12, overflow: 'hidden' },
-  groupHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, backgroundColor: '#f9fafb' },
+  group: { marginTop: 4, borderWidth: 1, borderColor: '#e6e9ee', borderRadius: 12, overflow: 'hidden' },
+  groupHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, backgroundColor: '#f5f6f8' },
+  groupTitle: { fontSize: 14, fontFamily: fonts.semibold, color: '#4a5260' },
   subRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderTopWidth: 1, borderTopColor: '#f3f4f6' },
   miniTrack: { width: 32, height: 16, borderRadius: 8 },
   miniKnob: { position: 'absolute', top: 2, width: 12, height: 12, borderRadius: 6, backgroundColor: '#fff', elevation: 1 },
-  // Faded overlay rows sit behind the lock card; the card (in normal flow) sets the group's height.
-  lockedBehind: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, overflow: 'hidden', opacity: 0.2 },
-  lockCard: {
-    alignItems: 'center', gap: 6, paddingVertical: 14, paddingHorizontal: 12,
-    backgroundColor: 'rgba(255,255,255,0.9)',
-  },
-  lockText: { fontSize: 12, lineHeight: 18, fontFamily: fonts.semibold, color: '#1f2937', textAlign: 'center' },
+  lockCard: { alignItems: 'center', gap: 8, paddingVertical: 16, paddingHorizontal: 12, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#eef0f3' },
+  lockIcon: { width: 32, height: 32, borderRadius: 8, backgroundColor: '#f1f6fd', alignItems: 'center', justifyContent: 'center' },
+  lockText: { fontSize: 13, lineHeight: 18, fontFamily: fonts.semibold, color: '#14181f', textAlign: 'center' },
   lockGrid: { flexDirection: 'row', flexWrap: 'wrap', alignSelf: 'stretch', rowGap: 6, paddingHorizontal: 8, marginTop: 2 },
   lockCell: { width: '50%', flexDirection: 'row', alignItems: 'center', gap: 6 },
   lockSwatch: { width: 24, alignItems: 'flex-start' },
-  lockItem: { flexShrink: 1, fontSize: 11, color: '#6b7280', fontFamily: fonts.regular },
-  gradBtn: { overflow: 'hidden', borderRadius: 8, paddingHorizontal: 16, paddingVertical: 6, marginTop: 4 },
-  gradBtnText: { fontSize: 12, fontFamily: fonts.bold, color: '#fff' },
+  lockItem: { flexShrink: 1, fontSize: 11, color: '#9aa1ab', fontFamily: fonts.regular },
+  lockBtn: { borderRadius: 8, paddingHorizontal: 18, paddingVertical: 8, marginTop: 6 },
+  lockBtnText: { fontSize: 13, fontFamily: fonts.bold, color: '#fff' },
 
   labelRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 4 },
   label: { fontSize: 10, fontFamily: fonts.bold, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 2 },
@@ -432,11 +448,11 @@ const s = StyleSheet.create({
   count: { fontSize: 12, fontFamily: fonts.bold, color: '#6b7280', marginBottom: 8 },
   searchBox: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#fff' },
   searchInput: { flex: 1, height: 38, fontSize: 14, color: '#111827', fontFamily: fonts.regular, paddingVertical: 0 },
-  emptyIcon: { width: 56, height: 56, borderRadius: 16, backgroundColor: '#faf5ff', alignItems: 'center', justifyContent: 'center' },
-  emptyTitle: { fontSize: 14, fontFamily: fonts.semibold, color: '#334155' },
+  emptyIcon: { width: 56, height: 56, borderRadius: 16, backgroundColor: '#f1f6fd', alignItems: 'center', justifyContent: 'center' },
+  emptyTitle: { fontSize: 14, fontFamily: fonts.semibold, color: '#14181f' },
   bm: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#f3f4f6', backgroundColor: '#fff' },
-  bmIcon: { width: 32, height: 32, borderRadius: 8, backgroundColor: '#faf5ff', alignItems: 'center', justifyContent: 'center' },
+  bmIcon: { width: 32, height: 32, borderRadius: 8, backgroundColor: '#f1f6fd', alignItems: 'center', justifyContent: 'center' },
   bmLabel: { fontSize: 14, fontFamily: fonts.semibold, color: '#1f2937' },
-  renameInput: { height: 32, paddingHorizontal: 8, borderRadius: 8, borderWidth: 1, borderColor: '#d8b4fe', fontSize: 14, color: '#111827', fontFamily: fonts.regular, paddingVertical: 0 },
+  renameInput: { height: 32, paddingHorizontal: 8, borderRadius: 8, borderWidth: 1, borderColor: '#cfdcf0', fontSize: 14, color: '#111827', fontFamily: fonts.regular, paddingVertical: 0 },
   iconBtn: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
 });

@@ -8,6 +8,7 @@ import { hydrateKv } from '@/lib/kv';
 import { clearSession, loadSession } from '@/lib/session';
 import { analytics } from '@/lib/analytics';
 import { clearConsentPending } from '@/lib/consentApi';
+import { retryPendingPayment } from '@/lib/pendingPayment';
 
 type AuthState = {
   ready: boolean;          // startup checks finished
@@ -58,6 +59,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setIsLoggedIn(true);
           refreshUser();
           prefetchBookmarks();
+          // A payment the backend never confirmed (app closed / offline): send it again, then re-check the plan
+          retryPendingPayment().then((ok) => { if (ok) refreshUser(); }).catch(() => {});
         } else {
           // Only a login that is really gone forgets the map; offline renewal failures keep it
           if (!tokens || dead) clearSession();
@@ -93,13 +96,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
     schedule(getCurrentAccessToken());
     const off = onAccessTokenChange(schedule);
-    return () => { off(); if (timer) clearTimeout(timer); };
+    // Android can pause or delay this timer in the background: set it again on every return
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'active') schedule(getCurrentAccessToken()); });
+    return () => { off(); sub.remove(); if (timer) clearTimeout(timer); };
   }, [isLoggedIn]);
 
   // Re-check plan when the app comes back to the foreground (e.g. after paying)
   useEffect(() => {
     if (!isLoggedIn) return;
-    const sub = AppState.addEventListener('change', (s) => { if (s === 'active') refreshUser(); });
+    // Token first: an expired one is renewed right away (map tiles need it); then a payment still
+    // waiting for confirmation is sent again (if any), then the plan is re-checked
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s !== 'active') return;
+      getValidAccessToken().catch(() => null)
+        .then(() => retryPendingPayment()).catch(() => false)
+        .finally(() => refreshUser());
+    });
     return () => sub.remove();
   }, [isLoggedIn, refreshUser]);
 

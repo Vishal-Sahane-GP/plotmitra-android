@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Sharing from 'expo-sharing';
-import { AlertCircle, CheckCircle2, FolderDown, X } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AlertCircle, FolderDown, X } from 'lucide-react-native';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
 import { usePresence } from '@/components/ui';
@@ -22,7 +23,15 @@ const ERROR_TEXT: Record<string, string> = {
   FREE_TRIAL_EXPIRED: 'Your free trial has ended',
 };
 
-export function ReportStatusCard({ bottom }: { bottom: number }) {
+/** Brand blue of the design's report cards (PlotMitra Prototype v2) */
+const BLUE = '#004aad';
+
+/**
+ * `docked`: Land Insights is open, so the card sits at the very bottom over the sheet, full width
+ * with rounded top corners, as in the design (its "Generate report" button is under it).
+ */
+export function ReportStatusCard({ bottom, docked }: { bottom: number; docked?: boolean }) {
+  const insets = useSafeAreaInsets();
   const job = useReportJob();
   const visible = job.status !== 'idle';
   const { mounted, anim } = usePresence(visible);
@@ -58,7 +67,7 @@ export function ReportStatusCard({ bottom }: { bottom: number }) {
   if (!mounted || shown.status === 'idle') return null;
 
   return (
-    <Animated.View {...pan.panHandlers} style={[s.card, { bottom, opacity: anim, transform: [
+    <Animated.View {...pan.panHandlers} style={[s.card, docked ? [s.docked, { paddingBottom: 12 + insets.bottom }] : { bottom }, { opacity: anim, transform: [
       { translateX: dx },
       { translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) },
     ] }]}>
@@ -74,14 +83,14 @@ function Running({ job }: { job: Extract<ReportState, { status: 'running' }> }) 
   return (
     <>
       <View style={s.row}>
-        <ActivityIndicator size="small" color="#7c3aed" />
+        <ActivityIndicator size="small" color={BLUE} />
         <View style={s.texts}>
           <Text style={s.title}>Generating report</Text>
           <Text style={s.sub} numberOfLines={1}>
             {job.slow ? 'This is taking longer than usual' : `${job.label} · usually 10–20 sec`}
           </Text>
         </View>
-        {!job.slow && <TextButton label="Cancel" onPress={reportJob.cancel} />}
+        {!job.slow && <TextButton label="Cancel" onPress={reportJob.cancel} inline />}
       </View>
       <MovingBar />
       {job.slow && (
@@ -102,12 +111,10 @@ function NeedFolder({ job }: { job: Extract<ReportState, { status: 'needFolder' 
   return (
     <>
       <View style={s.row}>
-        <FolderDown size={22} color="#7c3aed" strokeWidth={2.2} />
+        <View style={s.iconBox}><FolderDown size={18} color={BLUE} strokeWidth={2} /></View>
         <View style={s.texts}>
-          <Text style={s.title}>Choose where to save reports</Text>
-          <Text style={s.tip}>
-            Tip: create a <Text style={s.tipBold}>PlotMitra</Text> folder inside <Text style={s.tipBold}>Download</Text>, then tap “Use this folder”.
-          </Text>
+          <Text style={s.title}>Choose where to save</Text>
+          <Text style={s.sub}>Pick a folder once — reports save there next time</Text>
         </View>
       </View>
       <View style={s.actions}>
@@ -136,7 +143,7 @@ function Done({ job }: { job: Extract<ReportState, { status: 'done' }> }) {
   return (
     <>
       <View style={s.row}>
-        <CheckCircle2 size={22} color="#16a34a" strokeWidth={2.2} />
+        <View style={s.pdfIcon}><Text style={s.pdfText}>PDF</Text></View>
         <View style={s.texts}>
           <Text style={s.title} numberOfLines={1}>{title}</Text>
           <Text style={s.sub} numberOfLines={1}>{job.fileName}</Text>
@@ -156,7 +163,7 @@ function Failed({ job }: { job: Extract<ReportState, { status: 'error' }> }) {
   return (
     <>
       <View style={s.row}>
-        <AlertCircle size={22} color="#ef4444" strokeWidth={2.2} />
+        <View style={[s.iconBox, { backgroundColor: '#fdeaea' }]}><AlertCircle size={18} color="#c01010" strokeWidth={2.2} /></View>
         <View style={s.texts}>
           <Text style={s.title}>{ERROR_TEXT[job.code] ?? ERROR_TEXT.DOWNLOAD_FAILED}</Text>
           <Text style={s.sub} numberOfLines={1}>{job.label}</Text>
@@ -191,10 +198,11 @@ function MovingBar() {
   );
 }
 
-function TextButton({ label, onPress, strong, disabled }: { label: string; onPress: () => void; strong?: boolean; disabled?: boolean }) {
+/** Design: two full-width buttons side by side, blue filled (`strong`) or white with a blue outline; `inline` keeps it small (Cancel in the row) */
+function TextButton({ label, onPress, strong, disabled, inline }: { label: string; onPress: () => void; strong?: boolean; disabled?: boolean; inline?: boolean }) {
   return (
     <Pressable onPress={onPress} disabled={disabled} hitSlop={6}
-      style={({ pressed }) => [s.btn, strong && s.btnStrong, (pressed || disabled) && { opacity: 0.6 }]}>
+      style={({ pressed }) => [s.btn, strong && s.btnStrong, (pressed || disabled) && { opacity: 0.6 }, inline && { flex: 0 }]}>
       <Text style={[s.btnText, strong && s.btnTextStrong]}>{label}</Text>
     </Pressable>
   );
@@ -203,7 +211,7 @@ function TextButton({ label, onPress, strong, disabled }: { label: string; onPre
 function CloseButton() {
   return (
     <Pressable onPress={reportJob.dismiss} hitSlop={10} accessibilityLabel="Close" style={s.close}>
-      <X size={16} color="#6b7280" />
+      <X size={18} color="#6b7380" strokeWidth={2.2} />
     </Pressable>
   );
 }
@@ -217,16 +225,21 @@ const s = StyleSheet.create({
   },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   texts: { flex: 1, gap: 2 },
-  title: { fontSize: 14, fontFamily: fonts.bold, color: '#1f2330' },
-  sub: { fontSize: 12, fontFamily: fonts.regular, color: '#6b7280' },
-  tip: { fontSize: 12, lineHeight: 17, fontFamily: fonts.regular, color: '#4b5563' },
-  tipBold: { fontFamily: fonts.bold, color: '#1f2330' },
-  track: { height: 4, borderRadius: 2, backgroundColor: '#ede9fe', overflow: 'hidden' },
-  segment: { position: 'absolute', top: 0, bottom: 0, borderRadius: 2, backgroundColor: '#7c3aed' },
-  actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8 },
-  btn: { height: 34, paddingHorizontal: 14, borderRadius: 9, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#e5e7eb' },
-  btnStrong: { backgroundColor: '#7c3aed', borderColor: '#7c3aed' },
-  btnText: { fontSize: 13, fontFamily: fonts.bold, color: '#374151' },
+  docked: { left: 0, right: 0, bottom: 0, borderRadius: 0, borderTopLeftRadius: 16, borderTopRightRadius: 16, borderWidth: 0, borderTopWidth: 1, borderColor: '#eef0f3' },
+  title: { fontSize: 14, fontFamily: fonts.bold, color: '#14181f' },
+  sub: { fontSize: 12, fontFamily: fonts.regular, color: '#6b7380' },
+  iconBox: { width: 36, height: 36, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: '#eef3fb' },
+  pdfIcon: { width: 32, height: 38, borderRadius: 5, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 5, backgroundColor: '#fdeaea' },
+  pdfText: { fontSize: 9, fontFamily: fonts.extrabold, color: '#e3262d', includeFontPadding: false },
+  track: { height: 4, borderRadius: 2, backgroundColor: '#e6eefa', overflow: 'hidden' },
+  segment: { position: 'absolute', top: 0, bottom: 0, borderRadius: 2, backgroundColor: BLUE },
+  actions: { flexDirection: 'row', gap: 10 },
+  btn: {
+    flex: 1, height: 40, paddingHorizontal: 14, borderRadius: 10, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#fff',
+  },
+  btnStrong: { backgroundColor: BLUE, borderColor: BLUE },
+  btnText: { fontSize: 13, fontFamily: fonts.bold, color: BLUE },
   btnTextStrong: { color: '#fff' },
-  close: { width: 26, height: 26, borderRadius: 13, alignItems: 'center', justifyContent: 'center', backgroundColor: '#f3f4f6' },
+  close: { width: 26, height: 26, alignItems: 'center', justifyContent: 'center' },
 });

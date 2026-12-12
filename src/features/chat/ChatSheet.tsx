@@ -46,17 +46,23 @@ function Chat({ parcel, onClose }: { parcel: Parcel | null; onClose: () => void 
   const scroll = useRef<ScrollViewInstance>(null);
   const place = parcel ? `${parcel.gut ? `Gut ${parcel.gut} · ` : ''}${parcel.villageEn || parcel.village || 'Selected parcel'}` : null;
 
-  useEffect(() => {
+  // Greeting once a Pro user is logged in, set in the same render (no extra render from an effect).
+  // null: also runs on the first render, as the effect did.
+  const [was, setWas] = useState<{ isLoggedIn: boolean; pro: boolean } | null>(null);
+  if (!was || isLoggedIn !== was.isLoggedIn || pro !== was.pro) {
+    setWas({ isLoggedIn, pro });
     if (isLoggedIn && pro && messages.length === 0) {
       setMessages([{ from: 'bot', text: parcel
         ? `Hi! I can see you've selected ${place}. Ask me about its rate, owner, affected zones, or area.`
         : "Hi! Tap any parcel on the map and I'll tell you its rate, owner, affected zones, and area." }]);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isLoggedIn, pro]);
+  }
 
+  // Deliberately re-runs only when the plot itself changes (gut, village, position), not on every new
+  // parcel object with the same plot, so the plot details are not fetched again for nothing
   useEffect(() => {
     ctxPromise.current = parcel && pro ? gatherParcelContext(parcel).catch(() => null) : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [parcel?.gut, parcel?.village, parcel?.coordinates?.lat, parcel?.coordinates?.lng, pro]);
 
   const send = async (text?: string) => {

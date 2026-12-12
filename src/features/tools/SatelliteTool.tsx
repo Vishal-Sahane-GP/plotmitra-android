@@ -60,26 +60,39 @@ export function SatelliteTool() {
   const { isLoggedIn, user } = useAuth();
   const open = m.tool === 'satellite';
   const [versions, setVersions] = useState<Versions | null>(null);
+  // The date the user picked on the slider; null = the latest date
   const [selected, setSelected] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState<string | null>(null);
-  const [access, setAccess] = useState<'checking' | 'ok' | 'expired' | null>(null);
+  // The backend's trial answer for Free users (null = not answered yet)
+  const [checked, setChecked] = useState<'ok' | 'expired' | null>(null);
   const [trackW, setTrackW] = useState(0);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Basic/Pro skip the trial check (so buying a plan unlocks the tool at once); Free users wait for the backend
+  const access: 'checking' | 'ok' | 'expired' | null =
+    !open || !isLoggedIn ? null : isPlanActive(user) ? 'ok' : (checked ?? 'checking');
+
+  // On close, or on log-in / log-out, reset in the same render (no extra render from an effect)
+  const [was, setWas] = useState({ open, isLoggedIn });
+  if (open !== was.open || isLoggedIn !== was.isLoggedIn) {
+    setWas({ open, isLoggedIn });
+    setChecked(null);
+    if (!open) setSelected(null);
+  }
+
   useEffect(() => { loadVersions().then(setVersions).catch(() => {}); }, []);
 
-  // Basic/Pro skip the trial check; Free users are checked by the backend (5 free sessions)
+  // Free users: ask the backend once per opening (5 free sessions)
   useEffect(() => {
-    if (!open || !isLoggedIn) { setAccess(null); return; }
-    if (isPlanActive(user)) { setAccess('ok'); return; }
-    setAccess('checking');
+    if (!open || !isLoggedIn || isPlanActive(user)) return;
+    let stale = false;
     // Same rule as the web app: only 402 means the trial is used up; anything else lets the user in
     getValidAccessToken()
       .then((token) => fetch('https://plotmitra.geopulsea.com/api/api/satellite/check-access', {
         method: 'POST', headers: token ? { Authorization: `Bearer ${token}` } : {},
       }))
-      .then((res) => setAccess(res.status === 402 ? 'expired' : 'ok'))
-      .catch(() => setAccess('ok'));
+      .then((res) => { if (!stale) setChecked(res.status === 402 ? 'expired' : 'ok'); })
+      .catch(() => { if (!stale) setChecked('ok'); });
+    return () => { stale = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, isLoggedIn]);
 
@@ -88,23 +101,20 @@ export function SatelliteTool() {
     const release = versions.yearMap[date];
     if (!release) return;
     m.setWaybackRelease(release);
-    setLoaded(date);
   }, [versions, m]);
 
   // Open on the latest imagery
   useEffect(() => {
     if (!open || access !== 'ok' || !versions) return;
-    const latest = versions.years[versions.years.length - 1];
-    setSelected(latest);
-    apply(latest);
+    apply(versions.years[versions.years.length - 1]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, access, versions]);
 
+  // On close: cancel a pending date change and take the old imagery off the map
   useEffect(() => {
     if (open) return;
     if (debounce.current) clearTimeout(debounce.current);
     m.setWaybackRelease(null);
-    setLoaded(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -167,14 +177,17 @@ export function SatelliteTool() {
   }
 
   const years = versions?.years ?? [];
-  const idx = selected ? years.indexOf(selected) : -1;
+  // The slider's date: the one the user picked, else the latest
+  const shown = selected ?? years[years.length - 1] ?? null;
+  const idx = shown ? years.indexOf(shown) : -1;
   const pct = years.length > 1 && idx >= 0 ? idx / (years.length - 1) : 0;
   const fromX = (px: number) => {
     if (!years.length || trackW <= 0) return;
     const i = Math.round(Math.max(0, Math.min(1, px / trackW)) * (years.length - 1));
-    if (years[i] !== selected) change(years[i]);
+    if (years[i] !== shown) change(years[i]);
   };
-  const loading = !!selected && loaded !== selected;
+  // Still loading until the map shows the slider's date
+  const loading = !!shown && versions?.yearMap[shown] !== m.waybackRelease;
   // Date label rides above the pointer, kept inside the track at the ends
   const labelShift = pct < 0.1 ? 0 : pct > 0.9 ? -1 : -0.5;
 
@@ -205,13 +218,13 @@ export function SatelliteTool() {
               {trackW > 0 && years.map((y, i) => (
                 <View key={y} pointerEvents="none" style={[s.tick, {
                   left: (years.length > 1 ? i / (years.length - 1) : 0) * trackW,
-                  backgroundColor: selected && y <= selected ? 'rgba(255,255,255,0.4)' : 'rgba(0,0,0,0.15)',
+                  backgroundColor: shown && y <= shown ? 'rgba(255,255,255,0.4)' : 'rgba(0,0,0,0.15)',
                 }]} />
               ))}
               <View pointerEvents="none" style={[s.pointer, { left: pct * trackW - 6 }]} />
             </View>
-            {!!selected && trackW > 0 && (
-              <BlinkLabel blink={loading} left={pct * trackW + labelShift * 90}>{fmtFull(selected)}</BlinkLabel>
+            {!!shown && trackW > 0 && (
+              <BlinkLabel blink={loading} left={pct * trackW + labelShift * 90}>{fmtFull(shown)}</BlinkLabel>
             )}
           </View>
           <Text style={s.edge}>{fmtShort(years[years.length - 1] ?? '')}</Text>

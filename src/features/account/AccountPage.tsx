@@ -10,6 +10,7 @@ import { prefetchBookmarks, subscribeBookmarks } from '@/lib/bookmarks';
 import { isPlanActive } from '@/lib/plans';
 import { useAuth } from '@/auth/AuthContext';
 import { MyPropertiesSection } from '@/features/classic/ClassicSheets';
+import { LogoutConfirm } from './LogoutConfirm';
 
 const PLAN_DESCRIPTIONS: Record<string, string> = {
   Free: 'Map, DP overlay and plot boundaries. Upgrade for owners, history and reports.',
@@ -23,7 +24,9 @@ export function AccountPage({ visible, onClose, onOpenSaved, savedOpen }: {
   const insets = useSafeAreaInsets();
   const { user, logout } = useAuth();
   const { mounted, anim } = usePresence(visible);
-  useBackClose(visible && !savedOpen, onClose);
+  // "Log out?" card; while it shows, the back button closes the card, not the page
+  const [logoutAsk, setLogoutAsk] = useState(false);
+  useBackClose(visible && !savedOpen && !logoutAsk, onClose);
   const [savedCount, setSavedCount] = useState<number | null>(null);
   const toast = useToast();
 
@@ -77,13 +80,25 @@ export function AccountPage({ visible, onClose, onOpenSaved, savedOpen }: {
             <Row label="Help & feedback" onPress={() => openFeedback({ source: 'profile' })} />
             <Row label="Terms & Conditions" onPress={() => router.push('/legal?doc=terms')} />
             <Row label="Privacy Policy" onPress={() => router.push('/legal?doc=privacy')} />
-            <Row label="Log out" danger onPress={async () => { await logout(); onClose(); }} />
-            <Row label="Delete account" danger onPress={() => router.push('/delete-account')} />
+            <Row label="Log out" danger onPress={() => setLogoutAsk(true)} />
           </View>
+
+          <Pressable onPress={() => router.push('/delete-account')} style={s.delete} accessibilityRole="button" accessibilityLabel="Delete account">
+            <View style={{ flex: 1 }}>
+              <View style={s.deleteTitleRow}>
+                <Text style={s.deleteTitle}>Delete account</Text>
+                <View style={s.newBadge}><Text style={s.newBadgeText}>NEW</Text></View>
+              </View>
+              <Text style={s.deleteSub}>Permanently remove your account and data</Text>
+            </View>
+            <ChevronRight size={16} color="#9aa1ab" />
+          </Pressable>
         </View>
         <Text style={s.foot}>PlotMitra · Sky is the Limit</Text>
       </ScrollView>
       {toast.node}
+      <LogoutConfirm visible={logoutAsk} onCancel={() => setLogoutAsk(false)}
+        onConfirm={async () => { await logout(); setLogoutAsk(false); onClose(); }} />
     </Animated.View>
   );
 }
@@ -119,5 +134,11 @@ const s = StyleSheet.create({
   rowSep: { borderTopWidth: 1, borderTopColor: C.line },
   rowLabel: { flex: 1, fontSize: 13.5, fontFamily: fonts.semibold, color: C.dark },
   rowValue: { fontSize: 12.5, color: C.faint, fontFamily: fonts.regular },
+  delete: { backgroundColor: '#fff', borderWidth: 1, borderStyle: 'dashed', borderColor: '#f3a5ab', borderRadius: 16, paddingHorizontal: 16, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  deleteTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  deleteTitle: { fontSize: 13.5, fontFamily: fonts.semibold, color: C.red },
+  newBadge: { backgroundColor: C.red, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1.5 },
+  newBadgeText: { color: '#fff', fontSize: 9, fontFamily: fonts.bold, letterSpacing: 0.4 },
+  deleteSub: { marginTop: 3, fontSize: 11.5, color: C.faint, fontFamily: fonts.regular },
   foot: { marginTop: 16, fontSize: 11, color: C.faint, textAlign: 'center', fontFamily: fonts.regular },
 });

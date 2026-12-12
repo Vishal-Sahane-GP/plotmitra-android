@@ -1,0 +1,114 @@
+PlotMitra mobile app: requirements
+==================================
+
+The app is built with Expo (React Native). Its packages are installed from
+package.json with npm. This file lists what you need to build and run it;
+you can't install from it with pip.
+
+App:        PlotMitra 1.7
+Android:    com.plotmitra.app
+iOS:        com.plotmitra.rn
+Expo SDK:   58
+
+
+1. Tools
+--------
+Node.js           22.x LTS (tested with 22.14.0)
+npm               10.x (tested with 10.9.2)
+Git               any recent version
+EAS CLI           16.0.0 or newer        (run as: npx eas-cli@latest <command>)
+Expo account      member of the "plotmitra" Expo organisation, for EAS builds
+
+Only for local native builds (EAS cloud builds don't need these):
+Android Studio    with Android SDK, platform tools and an emulator or a USB device
+JDK               17
+Xcode             latest version, macOS only, for iOS builds
+
+Expo Go can't run this app, because it uses native modules (MapLibre,
+expo-dev-client). Use a development build instead (see section 4).
+
+
+2. Environment variables (.env in the project root)
+---------------------------------------------------
+EXPO_PUBLIC_GOOGLE_MAPS_API_KEY=    Google Maps / Places key, used by place search (required)
+
+Never commit .env or share the key values.
+
+
+3. Packages (versions from package.json; install with "npm install")
+--------------------------------------------------------------------
+Core
+  expo                                        ~58.1.0
+  react                                       19.3.0
+  react-dom                                   19.3.0
+  react-native                                0.88.1
+  expo-router                                 ~58.0.33
+
+Map and geo
+  @maplibre/maplibre-react-native             11.5.2
+  @turf/turf                                  ^7.4.0
+  @types/geojson                              ^7946.0.16
+
+Expo modules
+  expo-application                            ~58.1.2
+  expo-blur                                   ~58.0.6
+  expo-clipboard                              ~58.0.4
+  expo-constants                              ~58.0.16
+  expo-dev-client                             ~58.0.22
+  expo-document-picker                        ~58.0.5
+  expo-file-system                            ~58.0.15
+  expo-font                                   ~58.0.12
+  expo-linking                                ~58.0.17
+  expo-location                               ~58.0.23
+  expo-secure-store                           ~58.0.3
+  expo-sharing                                ~58.0.24
+  expo-splash-screen                          ~58.0.15
+  expo-status-bar                             ~58.0.5
+  expo-web-browser                            ~58.1.0
+
+UI
+  @expo-google-fonts/manrope                  ^0.4.3
+  lucide-react-native                         ^1.83.0
+  react-native-safe-area-context              ~5.11.1
+  react-native-screens                        ~4.30.1
+  react-native-svg                            15.16.0
+  react-native-webview                        14.0.1
+  @react-native-async-storage/async-storage   2.2.0
+
+Development
+  typescript                                  ~6.0.3
+  @types/react                                ~19.3.0
+  eslint                                      ^9.0.0
+  eslint-config-expo                          ~58.0.4
+
+To add or update a package, always use "npx expo install <package>", not
+"npm install <package>". Expo then picks the version that matches SDK 58.
+
+
+4. Setup and commands
+---------------------
+npm install                                   install packages
+npx expo start                                start the dev server (needs a development build)
+npx expo run:android                          build and run on Android locally
+npx eas-cli@latest build --profile development --platform android     development APK
+npx eas-cli@latest build --profile preview --platform android         test APK
+npx eas-cli@latest build --profile production --platform android      Play Store bundle (.aab)
+
+Checks to run before every commit:
+npx expo lint                                 lint
+npx tsc --noEmit                              typecheck
+npx expo-doctor                               dependency and config check
+
+The android/ and ios/ folders are generated (Continuous Native Generation).
+Don't edit them by hand. Configure native settings in app.json instead.
+
+
+5. Online services the app uses
+-------------------------------
+plotmitra.geopulsea.com           PlotMitra API: login, plots, insights, reports, payments
+tiles.geopulsea.com               DP / plan map tiles
+api.maptiler.com                  base maps
+tile.openstreetmap.org            topo base map
+wayback.maptiles.arcgis.com       historical satellite imagery (Esri Wayback)
+maps.googleapis.com               place search (needs the key from section 2)
+checkout.razorpay.com             payments

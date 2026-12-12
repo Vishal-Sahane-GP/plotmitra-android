@@ -42,11 +42,12 @@ type PresenceOptions = {
 /** Keeps children mounted while they animate out */
 export function usePresence(visible: boolean, duration = 220, opts?: PresenceOptions) {
   const [mounted, setMounted] = useState(visible);
-  const anim = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const anim = useState(() => new Animated.Value(visible ? 1 : 0))[0];
+  // Opening: mount in the same render (no extra render from an effect)
+  if (visible && !mounted) setMounted(true);
   // Pass a module-level constant as opts, so these stay stable between renders
   const { outDuration = duration, inEasing = DEFAULT_EASING, outEasing = DEFAULT_EASING } = opts ?? {};
   useEffect(() => {
-    if (visible) setMounted(true);
     // Starts from wherever the value is, so closing mid-open (or the reverse) never jumps
     Animated.timing(anim, {
       toValue: visible ? 1 : 0,
@@ -70,8 +71,9 @@ const SHEET_PRESENCE: PresenceOptions = {
 
 /** Android back button closes the top-most open layer */
 export function useBackClose(active: boolean, onClose: () => void) {
+  // Latest onClose, updated after each render (before the back button can be pressed)
   const ref = useRef(onClose);
-  ref.current = onClose;
+  useEffect(() => { ref.current = onClose; });
   useEffect(() => {
     if (!active) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => { ref.current(); return true; });

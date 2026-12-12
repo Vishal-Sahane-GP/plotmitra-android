@@ -12,10 +12,14 @@ export function useSaveParcel(parcel: Parcel | null) {
   const [saved, setSaved] = useState(() => isBookmarked(parcel));
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
+  // Another plot: its saved state in the same render (no extra render from an effect)
+  const [lastParcel, setLastParcel] = useState(parcel);
+  if (parcel !== lastParcel) {
+    setLastParcel(parcel);
     setSaved(isBookmarked(parcel));
-    return subscribeBookmarks(() => setSaved(isBookmarked(parcel)));
-  }, [parcel]);
+  }
+  // Bookmarks changed elsewhere (saved or removed in another panel)
+  useEffect(() => subscribeBookmarks(() => setSaved(isBookmarked(parcel))), [parcel]);
 
   /** Saves (with `name`, default "Gut … village") or removes the bookmark */
   const toggle = async (name?: string) => {

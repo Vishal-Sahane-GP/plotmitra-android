@@ -32,6 +32,19 @@ export const fetchOwners = (p: ParcelInfo) => {
   return planJson(`${ROOT}/land/owners?${q}`);
 };
 
+/**
+ * Only the number of owners (Land Insights' closed "Who owns it?" card). Not a plan feature on the backend, so it
+ * does not use up the plan / trial like land/owners does; the full list is fetched only when the card is opened.
+ */
+export const ownerCountKey = (p: ParcelInfo | null) =>
+  p?.gut && p?.village ? `ownercount|${p.district}|${p.taluka}|${p.village}|${p.gut}` : null;
+export const fetchOwnerCount = (p: ParcelInfo) => {
+  const q = new URLSearchParams({
+    district_name: p.district || '', taluka_name: p.taluka || '', village_name: p.village || '', gut_number: p.gut || '',
+  });
+  return planJson<{ owner_count: number }>(`${ROOT}/land/owners/count?${q}`);
+};
+
 /** From 2022-2023 the ASR dataset uses English village names, Marathi before that */
 export function rateVillage(p: ParcelInfo, year: string) {
   const start = parseInt(year.split('-')[0], 10);

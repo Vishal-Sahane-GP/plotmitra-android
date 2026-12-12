@@ -1,5 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 import type { CameraRef, MapRef } from '@maplibre/maplibre-react-native';
+import { area as turfArea, featureCollection, union as turfUnion } from '@turf/turf';
 import type { Parcel, PlaceSelection } from '@/lib/types';
 import { analytics } from '@/lib/analytics';
 import { getRestoredSession, isSessionFresh, updateSession } from '@/lib/session';
@@ -20,14 +22,55 @@ export type ToolOverlay = {
   labels?: { coord: [number, number]; text: string }[];
   /** Direction marker (Slope tool chart scrub): white disc with an arrow rotated to `bearing` */
   arrow?: { coord: [number, number]; bearing: number } | null;
+  /** Points drawn as lettered A, B, C… markers by PlotMap instead of plain circles: the first blue, the newest red (Elevation, Measure) */
+  ab?: boolean;
+  /** Points drawn as Measure corners by PlotMap: the first large and filled, the rest small white rings */
+  vertices?: boolean;
+  /** Text pills drawn as map markers: white with a `color` border, or `solid` (filled with `color`) */
+  pills?: { coord: [number, number]; text: string; solid?: boolean }[];
+  /** White outline under the line, so it stands out on satellite imagery */
+  casing?: boolean;
 };
 
 /** `pin`: a plain teardrop pin without the label card (Download panel's selected plot) */
 export type SearchMarker = { coord: [number, number]; title: string; subtitle?: string; color: string; pin?: boolean };
 
+/**
+ * A plot drawn with a blue outline and a dot (Download panel's picked plot, PlotMitra Prototype v2).
+ * The four names are the plot layer's own values (all_features), so the outline is drawn from the map's
+ * plot tiles themselves: the whole plot, even across tiles, without a server call.
+ */
+export type HighlightPlot = { guts: unknown; villages: unknown; talukas: unknown; districts: unknown; coord: [number, number] };
+
+/** Filter that matches one plot's pieces in the all_features layer (its four names) */
+export const plotFilter = (p: HighlightPlot) => ['all',
+  ['==', ['get', 'guts'], p.guts], ['==', ['get', 'villages'], p.villages],
+  ['==', ['get', 'talukas'], p.talukas], ['==', ['get', 'districts'], p.districts]];
+
+/**
+ * The selected plot as drawn on the map: its four names (for the blue outline) and its area in m²,
+ * measured from the outline in the map's plot tiles (pieces joined across tiles). Approximate: only the
+ * part on screen is measured (user's choice, 2026-12-11). null while not found yet.
+ */
+export type SelectedShape = { key: Parcel; plot: HighlightPlot; areaM2: number | null };
+
+type MapFeature = Awaited<ReturnType<MapRef['queryRenderedFeatures']>>[number];
+
 type MapState = {
-  mapRef: React.RefObject<MapRef | null>;
   cameraRef: React.RefObject<CameraRef | null>;
+
+  /**
+   * The native map can take project / unproject / queryRenderedFeatures calls. On Android those calls
+   * crash the whole app (uncaught NullPointerException on the UI thread, MLRNMapView's mapLibreMap!!)
+   * when they reach a native map that is not ready yet, e.g. after Android recreated it in the background.
+   * So nothing calls the native map directly: only the functions below, which check this first.
+   */
+  mapReady: boolean;
+  isMapReady: () => boolean;
+  /** PlotMap (main): its native map is ready (style loaded, first frame after a resume, a tap or camera move) */
+  markMapReady: (map: MapRef | null) => void;
+  /** PlotMap (main) unmounting: forgets the map, only if it is still this one */
+  releaseMap: (map: MapRef | null) => void;
 
   /** Called on every camera frame: updates refs only, so panning doesn't re-render the app */
   setCamera: (zoom: number, center: [number, number]) => void;
@@ -52,16 +95,24 @@ type MapState = {
   pressHandler: React.RefObject<((e: MapPress) => void) | null>;
   /** Blocks parcel selection while a sheet covers the map */
   blockParcelTap: React.RefObject<boolean>;
+  /** Sets blockParcelTap */
+  setBlockParcelTap: (block: boolean) => void;
   /** Called on every camera frame (compare slider keeps its second map in step) */
   viewSync: React.RefObject<((v: { center: [number, number]; zoom: number; bearing: number }) => void) | null>;
+  /** Sets (or with null removes) the viewSync handler */
+  setViewSync: (fn: ((v: { center: [number, number]; zoom: number; bearing: number }) => void) | null) => void;
 
   selectedParcel: Parcel | null;
   setSelectedParcel: (p: Parcel | null) => void;
+  /** Outline names and area of selectedParcel, once found on the map (see SelectedShape) */
+  selectedShape: SelectedShape | null;
 
   overlays: Record<string, ToolOverlay | null>;
   setOverlay: (key: string, o: ToolOverlay | null) => void;
   searchMarker: SearchMarker | null;
   setSearchMarker: (m: SearchMarker | null) => void;
+  highlightPlot: HighlightPlot | null;
+  setHighlightPlot: (p: HighlightPlot | null) => void;
   waybackRelease: string | null;
   setWaybackRelease: (r: string | null) => void;
 
@@ -71,7 +122,10 @@ type MapState = {
   goToPlace: (p: PlaceSelection) => void;
   /** Parcel attributes under a screen point (all_features / villagesmh) */
   parcelAt: (point: [number, number], lngLat: [number, number]) => Promise<Parcel | null>;
+  /** null when the map is not ready, or stopped being ready while the call ran */
   project: (c: [number, number]) => Promise<[number, number] | null>;
+  unproject: (point: [number, number]) => Promise<[number, number] | null>;
+  queryAt: (point: [number, number], layers: string[]) => Promise<MapFeature[] | null>;
 };
 
 const Ctx = createContext<MapState | null>(null);
@@ -95,6 +149,10 @@ export function MapProvider({ children }: { children: ReactNode }) {
   const pressHandler = useRef<((e: MapPress) => void) | null>(null);
   const blockParcelTap = useRef(false);
   const viewSync = useRef<((v: { center: [number, number]; zoom: number; bearing: number }) => void) | null>(null);
+  const setBlockParcelTap = useCallback((block: boolean) => { blockParcelTap.current = block; }, []);
+  const setViewSync = useCallback((fn: ((v: { center: [number, number]; zoom: number; bearing: number }) => void) | null) => {
+    viewSync.current = fn;
+  }, []);
   const zoomRef = useRef(10);
   const centerRef = useRef<[number, number]>([73.8567, 18.5204]);
 
@@ -108,7 +166,51 @@ export function MapProvider({ children }: { children: ReactNode }) {
   const [selectedParcel, setSelectedParcel] = useState<Parcel | null>(null);
   const [overlays, setOverlays_] = useState<Record<string, ToolOverlay | null>>({});
   const [searchMarker, setSearchMarker] = useState<SearchMarker | null>(null);
+  const [highlightPlot, setHighlightPlot] = useState<HighlightPlot | null>(null);
   const [waybackRelease, setWaybackRelease] = useState<string | null>(null);
+
+  // ── Native map readiness (see MapState.mapReady) ──
+  // readyRef: checked by every native call. mapGen: goes up whenever the map stops being ready, so a call
+  // that was waiting can tell the map changed under it. mapReady (state): lets PlotMap listen for the
+  // first frame after a resume only while it is needed.
+  const readyRef = useRef(false);
+  const mapGen = useRef(0);
+  const [mapReady, setMapReady] = useState(false);
+  const markMapReady = useCallback((map: MapRef | null) => {
+    if (!map) return;
+    mapRef.current = map;
+    if (!readyRef.current) { readyRef.current = true; setMapReady(true); }
+  }, []);
+  const notReady = useCallback(() => {
+    readyRef.current = false;
+    mapGen.current++;
+    setMapReady(false);
+  }, []);
+  const releaseMap = useCallback((map: MapRef | null) => {
+    // Another map screen may have registered its map meanwhile: leave that one alone
+    if (!map || mapRef.current !== map) return;
+    mapRef.current = null;
+    notReady();
+  }, [notReady]);
+  const isMapReady = useCallback(() => readyRef.current && !!mapRef.current, []);
+  // Android may destroy the native map while the app is in the background (and build a new one on return)
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'background') notReady(); });
+    return () => sub.remove();
+  }, [notReady]);
+
+  /** Runs one native map call only when the map is ready; null when it is not, or stopped being ready meanwhile */
+  const nativeCall = useCallback(async function nativeCall<T>(fn: (map: MapRef) => Promise<T>): Promise<T | null> {
+    const map = readyRef.current ? mapRef.current : null;
+    if (!map) return null;
+    const gen = mapGen.current;
+    try {
+      const result = await fn(map);
+      return gen === mapGen.current && readyRef.current ? result : null;
+    } catch {
+      return null;
+    }
+  }, []);
 
   // Zoom event 500ms after the camera stops, only when the zoom actually changed (web: zoomend)
   const zoomTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -133,7 +235,7 @@ export function MapProvider({ children }: { children: ReactNode }) {
 
   // ── Restore the last session (logged-in users; snapshot read in AuthProvider before `ready`) ──
   // Camera, basemap and layers always come back; the selected plot only if the user left < 30 min ago
-  // (the map screen then opens Land Insights for it, as on a tap). Runs once per app start.
+  // (the map screen then shows its plot card, as on a tap). Runs once per app start.
   const { ready, isLoggedIn } = useAuth();
   const restoreRan = useRef(false);
   const [restored, setRestored] = useState(false);
@@ -234,17 +336,22 @@ export function MapProvider({ children }: { children: ReactNode }) {
     });
   }, [flyTo]);
 
+  const queryAt = useCallback((point: [number, number], layers: string[]) =>
+    nativeCall((map) => map.queryRenderedFeatures(point, { layers })), [nativeCall]);
+
   const parcelAt = useCallback(async (point: [number, number], lngLat: [number, number]): Promise<Parcel | null> => {
-    const map = mapRef.current;
-    if (!map) return null;
+    if (!readyRef.current || !mapRef.current) return null;
+    const gen = mapGen.current;
     // Authorities: both fills are invisible and always on, so the authority is found whether or not the
     // Maharashtra Authorities overlay (outlines) is switched on
-    const [plots, villages, authorities, regions] = await Promise.all([
-      map.queryRenderedFeatures(point, { layers: ['all_features_fill'] }).catch(() => []),
-      map.queryRenderedFeatures(point, { layers: ['villagesmh_fill'] }).catch(() => []),
-      map.queryRenderedFeatures(point, { layers: ['authorities'] }).catch(() => []),
-      map.queryRenderedFeatures(point, { layers: ['authority_fill'] }).catch(() => []),
-    ]);
+    const [plots, villages, authorities, regions] = (await Promise.all([
+      queryAt(point, ['all_features_fill']),
+      queryAt(point, ['villagesmh_fill']),
+      queryAt(point, ['authorities']),
+      queryAt(point, ['authority_fill']),
+    ])).map((r) => r ?? []);
+    // The map went away (background, unmount) while the queries ran: no plot from a half answer
+    if (gen !== mapGen.current || !readyRef.current) return null;
     const p = (plots[0]?.properties ?? {}) as Record<string, unknown>;
     const vp = villages[0]?.properties as Record<string, unknown> | undefined;
     const ap = authorities[0]?.properties as Record<string, unknown> | undefined;
@@ -275,21 +382,63 @@ export function MapProvider({ children }: { children: ReactNode }) {
       coordinates: { lng: lngLat[0], lat: lngLat[1] },
       authority,
     };
-  }, []);
+  }, [queryAt]);
 
-  const project = useCallback(async (c: [number, number]) => {
-    try { return (await mapRef.current?.project(c)) ?? null; } catch { return null; }
-  }, []);
+  const project = useCallback((c: [number, number]) =>
+    nativeCall((map) => map.project(c) as Promise<[number, number]>), [nativeCall]);
+  const unproject = useCallback((point: [number, number]) =>
+    nativeCall((map) => map.unproject(point) as Promise<[number, number]>), [nativeCall]);
+
+  // ── Selected plot's outline + area (plot card, blue outline) ──
+  // Found from the plot tiles under the plot's point. A plot picked from Bookmarks or search may still be
+  // off screen while the map flies there, so it tries again a few times.
+  const [shape, setShape] = useState<SelectedShape | null>(null);
+  useEffect(() => {
+    const p = selectedParcel;
+    if (!p?.gut || !mapReady) return;
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const find = async (tries: number) => {
+      const lngLat: [number, number] = [p.coordinates.lng, p.coordinates.lat];
+      const point = await project(lngLat);
+      const hit = point && (await queryAt(point, ['all_features_fill']))?.find((f) => str(f.properties?.guts) === p.gut);
+      if (!alive) return;
+      if (!hit) {
+        if (tries > 0) timer = setTimeout(() => find(tries - 1), 1200);
+        return;
+      }
+      const pr = hit.properties ?? {};
+      const plot: HighlightPlot = { guts: pr.guts, villages: pr.villages, talukas: pr.talukas, districts: pr.districts, coord: lngLat };
+      setShape({ key: p, plot, areaM2: null });   // outline straight away; area follows
+      const pieces = await nativeCall((map) => map.queryRenderedFeatures({ layers: ['all_features_fill'], filter: plotFilter(plot) as any }));
+      if (!alive) return;
+      const polys = (pieces?.length ? pieces : [hit]).filter((f) => f.geometry?.type === 'Polygon' || f.geometry?.type === 'MultiPolygon');
+      let areaM2: number | null = null;
+      try {
+        const whole = polys.length > 1
+          ? turfUnion(featureCollection(polys as GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>[]))
+          : polys[0];
+        areaM2 = whole ? turfArea(whole) : null;
+      } catch {
+        areaM2 = null;
+      }
+      if (alive) setShape({ key: p, plot, areaM2: areaM2 && areaM2 > 0 ? areaM2 : null });
+    };
+    find(3);
+    return () => { alive = false; if (timer) clearTimeout(timer); };
+  }, [selectedParcel, mapReady, project, queryAt, nativeCall]);
+  // Only the current plot's shape counts (no extra render to clear an old one)
+  const selectedShape = shape && shape.key === selectedParcel ? shape : null;
 
   const value = useMemo<MapState>(() => ({
-    mapRef, cameraRef, setCamera, getCenter, atPlotZoom,
+    cameraRef, mapReady, isMapReady, markMapReady, releaseMap, setCamera, getCenter, atPlotZoom,
     basemap, setBasemap, visibility, setLayer, setOverlays, dpVisible, setDpVisible, opacity, setOpacity,
-    tool, setTool, claimPress, pressHandler, blockParcelTap, viewSync,
-    selectedParcel, setSelectedParcel,
-    overlays, setOverlay, searchMarker, setSearchMarker, waybackRelease, setWaybackRelease,
-    flyTo, fitBounds, getZoom, goToPlace, parcelAt, project,
-  }), [setCamera, getCenter, atPlotZoom, basemap, setBasemap, visibility, setLayer, setOverlays, dpVisible, setDpVisible, opacity, tool, claimPress,
-    selectedParcel, overlays, setOverlay, searchMarker, waybackRelease, flyTo, fitBounds, getZoom, goToPlace, parcelAt, project]);
+    tool, setTool, claimPress, pressHandler, blockParcelTap, setBlockParcelTap, viewSync, setViewSync,
+    selectedParcel, setSelectedParcel, selectedShape,
+    overlays, setOverlay, searchMarker, setSearchMarker, highlightPlot, setHighlightPlot, waybackRelease, setWaybackRelease,
+    flyTo, fitBounds, getZoom, goToPlace, parcelAt, project, unproject, queryAt,
+  }), [mapReady, isMapReady, markMapReady, releaseMap, setCamera, getCenter, atPlotZoom, basemap, setBasemap, visibility, setLayer, setOverlays, dpVisible, setDpVisible, opacity, tool, claimPress, setBlockParcelTap, setViewSync,
+    selectedParcel, selectedShape, overlays, setOverlay, searchMarker, highlightPlot, waybackRelease, flyTo, fitBounds, getZoom, goToPlace, parcelAt, project, unproject, queryAt]);
 
   return (
     <Ctx.Provider value={value}>

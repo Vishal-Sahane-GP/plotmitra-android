@@ -1,15 +1,33 @@
 import { useEffect, useState, type ComponentRef, type RefObject } from 'react';
-import { Animated, AppState, Easing, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, AppState, Easing, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { BlurView } from 'expo-blur';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { usePresence } from '@/components/ui';
-import { Gradient } from '@/components/Gradient';
 import { fonts } from '@/lib/fonts';
 
 // plotmitrafront MapGuideTooltip.jsx: "Zoom in to explore" card with a pinch animation and a Next button
 
+// Card width, and the guide image's size on it (238 × 212 file, 8% wider than the card, same shape)
+const CARD_W = 290;
+const IMG_W = Math.round(CARD_W * 1.08);
+const IMG_H = Math.round(IMG_W * (212 / 238));
+// The file's top white strip (~8px of 212), scaled, plus a little margin
+const IMG_TOP_CROP = Math.round((IMG_W / 238) * 8) + 2;
+
 // framer-motion's 'easeInOut'
 const EASE_IN_OUT = Easing.bezier(0.42, 0, 0.58, 1);
+
+/** Android "Remove animations" (and iOS Reduce Motion) */
+function useReduceMotion() {
+  const [reduce, setReduce] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    AccessibilityInfo.isReduceMotionEnabled().then((v) => { if (alive) setReduce(v); }).catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduce);
+    return () => { alive = false; sub.remove(); };
+  }, []);
+  return reduce;
+}
 
 const loop = (v: Animated.Value, ms: number, delay = 0, ease = Easing.inOut(Easing.ease)) =>
   Animated.loop(Animated.sequence([Animated.delay(delay), Animated.timing(v, { toValue: 1, duration: ms, easing: ease, useNativeDriver: true })]));
@@ -18,10 +36,11 @@ const loop = (v: Animated.Value, ms: number, delay = 0, ease = Easing.inOut(Easi
 export function MapGuide({ visible, onClose, blurTarget }: { visible: boolean; onClose: () => void; blurTarget: RefObject<ComponentRef<typeof View> | null> }) {
   const { mounted, anim } = usePresence(visible);
   const [pinch] = useState(() => new Animated.Value(0));
-  const [ring1] = useState(() => new Animated.Value(0));
-  const [ring2] = useState(() => new Animated.Value(0));
+  // Glowing ring around the hand: 0 → 1 → 0 every 1.6s until Next (user's choice, 2026-12-11; was two fading ripples)
+  const [glow] = useState(() => new Animated.Value(0));
   const [shine] = useState(() => new Animated.Value(0));
   const [arrow] = useState(() => new Animated.Value(0));
+  const reduceMotion = useReduceMotion();
 
   // The pinch hand keeps moving until Next: Android can stop native-driven loops while the app is in
   // the background (WhatsApp, home button), so they are restarted on return and whenever one ends early.
@@ -36,15 +55,20 @@ export function MapGuide({ visible, onClose, blurTarget }: { visible: boolean; o
     if (!visible) return;
     let alive = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    [pinch, ring1, ring2, shine, arrow].forEach((v) => v.setValue(0));
+    [pinch, shine, arrow].forEach((v) => v.setValue(0));
+    // Animations off on the phone: the ring stays still at full glow (always visible), nothing loops
+    if (reduceMotion) { glow.setValue(1); return; }
+    glow.setValue(0);
     const all = [
       // framer keyframes [0, peak, 0] with 'easeInOut': each half eases on its own, so the fingers rest at the peak
       Animated.loop(Animated.sequence([
         Animated.timing(pinch, { toValue: 1, duration: 1000, easing: EASE_IN_OUT, useNativeDriver: true }),
         Animated.timing(pinch, { toValue: 0, duration: 1000, easing: EASE_IN_OUT, useNativeDriver: true }),
       ])),
-      loop(ring1, 2000, 0, Easing.out(Easing.ease)),
-      Animated.sequence([Animated.delay(1000), loop(ring2, 2000, 0, Easing.out(Easing.ease))]),
+      Animated.loop(Animated.sequence([
+        Animated.timing(glow, { toValue: 1, duration: 800, easing: EASE_IN_OUT, useNativeDriver: true }),
+        Animated.timing(glow, { toValue: 0, duration: 800, easing: EASE_IN_OUT, useNativeDriver: true }),
+      ])),
       Animated.loop(Animated.sequence([Animated.timing(shine, { toValue: 1, duration: 1800, easing: Easing.linear, useNativeDriver: true }), Animated.delay(800)])),
       loop(arrow, 900),
     ];
@@ -57,7 +81,7 @@ export function MapGuide({ visible, onClose, blurTarget }: { visible: boolean; o
       if (retry) clearTimeout(retry);
       all.forEach((a) => a.stop());
     };
-  }, [visible, run, pinch, ring1, ring2, shine, arrow]);
+  }, [visible, run, reduceMotion, pinch, glow, shine, arrow]);
 
   if (!mounted) return null;
   // 0 → 1 → 0 over one cycle
@@ -71,17 +95,21 @@ export function MapGuide({ visible, onClose, blurTarget }: { visible: boolean; o
       { scale: pinch.interpolate({ inputRange: [0, 1], outputRange: [1, 1.1] }) },
     ],
   });
-  const ring = (v: Animated.Value, color: string) => ({
-    borderColor: color,
-    opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0.6, 0] }),
-    transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [0.4, 1.6] }) }],
-  });
+  // Ring: grows 1.0× → 1.15× and brightens 50% → 100% (never 0)
+  const haloStyle = {
+    opacity: glow.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }),
+    transform: [{ scale: glow.interpolate({ inputRange: [0, 1], outputRange: [1, 1.15] }) }],
+  };
 
   return (
     <Animated.View style={[StyleSheet.absoluteFill, s.overlay, { opacity: anim }]}>
       {/* version1 backdrop: light blur + dark dim. The dim sits on its own child: an elevated view
           with a see-through background shows its own Android shadow through it (dark side bands). */}
-      <BlurView pointerEvents="none" blurTarget={blurTarget} blurMethod="dimezisBlurView" intensity={12} style={StyleSheet.absoluteFill} />
+      {/* iOS only: Android's blur needs a BlurTargetView around the map, which stopped the compare
+          slider's map copy from drawing, so it was removed (user's choice, 2026-12-11). Android shows the dim alone. */}
+      {Platform.OS === 'ios' && (
+        <BlurView pointerEvents="none" blurTarget={blurTarget} blurMethod="dimezisBlurView" intensity={12} style={StyleSheet.absoluteFill} />
+      )}
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.dim]} />
       <Animated.View style={[s.cardWrap, { transform: [
         { translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) },
@@ -89,17 +117,32 @@ export function MapGuide({ visible, onClose, blurTarget }: { visible: boolean; o
       ] }]}>
       <View style={s.card}>
         <View style={s.imageWrap}>
-          <Gradient from="#fdf4ff" to="#fce7f3" />
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: '#f1f6fd' }]} />
           <Image source={require('../../../assets/images/map-guide.jpg')} style={s.image} resizeMode="cover" />
-          <Animated.View style={[s.ring, ring(ring1, 'rgba(168,85,247,0.35)')]} />
-          <Animated.View style={[s.ring, ring(ring2, 'rgba(236,72,153,0.3)')]} />
-          {/* One hand, two fingers spreading apart (pinch-zoom) */}
-          <View style={s.hand}>
-            <Animated.View collapsable={false} style={[s.finger, finger(20, -20, '-15deg')]}><Text style={[s.emoji, { fontSize: 30 }]}>👆</Text></Animated.View>
-            <Animated.View collapsable={false} style={[s.finger, finger(-18, 18, '150deg')]}><Text style={[s.emoji, { fontSize: 26 }]}>👆</Text></Animated.View>
+          {/* Glowing blue ring around the hand, always visible, breathing until Next (user's choice, 2026-12-11):
+              only the soft 3.5px blue ring (the thin inner line was removed, user's choice, 2026-12-11) */}
+          {/* Ring + hand share one centre, in the middle of the picture */}
+          <View pointerEvents="none" style={s.center}>
+            <Animated.View style={[s.halo, haloStyle]} />
+            {/* One hand, two fingers spreading apart (pinch-zoom) */}
+            <View style={s.hand}>
+              <Animated.View collapsable={false} style={[s.finger, finger(20, -20, '-15deg')]}><Text style={[s.emoji, { fontSize: 30 }]}>👆</Text></Animated.View>
+              <Animated.View collapsable={false} style={[s.finger, finger(-18, 18, '150deg')]}><Text style={[s.emoji, { fontSize: 26 }]}>👆</Text></Animated.View>
+            </View>
           </View>
-          {/* Fade into the white card */}
-          <View style={s.fade}><Gradient from="rgba(255,255,255,0)" to="#ffffff" /></View>
+          {/* Fade into the white card. Transparency via stopOpacity: Android's SVG gradient ignores the
+              alpha in an rgba() stopColor, which drew this strip as solid white (hard edge). */}
+          <View style={s.fade}>
+            <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
+              <Defs>
+                <LinearGradient id="mapGuideFade" x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0" stopColor="#ffffff" stopOpacity={0} />
+                  <Stop offset="1" stopColor="#ffffff" stopOpacity={1} />
+                </LinearGradient>
+              </Defs>
+              <Rect x="0" y="0" width="100%" height="100%" fill="url(#mapGuideFade)" />
+            </Svg>
+          </View>
         </View>
         <View style={s.body}>
           <View style={{ alignItems: 'center' }}>
@@ -107,7 +150,6 @@ export function MapGuide({ visible, onClose, blurTarget }: { visible: boolean; o
             <Text style={s.text}>Pinch or scroll to zoom into the map</Text>
           </View>
           <Pressable onPress={onClose} style={({ pressed }) => [s.next, pressed && { transform: [{ scale: 0.97 }] }]}>
-            <Gradient />
             <Animated.View pointerEvents="none" style={[s.shine, { transform: [{ translateX: shine.interpolate({ inputRange: [0, 1], outputRange: [-250, 250] }) }] }]} />
             <Text style={s.nextText}>Next</Text>
             <Animated.View style={{ transform: [{ translateX: wave(arrow).interpolate({ inputRange: [0, 1], outputRange: [0, 5] }) }] }}>
@@ -128,12 +170,20 @@ const s = StyleSheet.create({
   // version1: background rgba(0,0,0,0.55) + card boxShadow (user chose the web look, 2026-11-30)
   dim: { backgroundColor: 'rgba(0,0,0,0.55)' },
   // Shadow on this wrapper, because the card inside clips (overflow hidden)
-  cardWrap: { width: 290, borderRadius: 24, backgroundColor: '#fff', boxShadow: '0px 32px 80px rgba(0,0,0,0.28), 0px 4px 20px rgba(0,0,0,0.1)' },
+  cardWrap: { width: CARD_W, borderRadius: 24, backgroundColor: '#fff', boxShadow: '0px 32px 80px rgba(0,0,0,0.28), 0px 4px 20px rgba(0,0,0,0.1)' },
   card: { borderRadius: 24, overflow: 'hidden' },
   imageWrap: { height: 170, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  image: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', opacity: 0.6 },
-  ring: { position: 'absolute', width: 90, height: 90, borderRadius: 45, borderWidth: 2 },
-  hand: { width: 90, height: 90, alignItems: 'center', justifyContent: 'center' },
+  // map-guide.jpg (238 × 212) has a white frame: shown 8% wider than the card, centred left to right and
+  // aligned to the top like the design, so the frame falls outside; 85% (web: 60%) so it isn't washed out
+  // (user's choice, 2026-12-11)
+  image: { position: 'absolute', top: -IMG_TOP_CROP, left: -(IMG_W - CARD_W) / 2, width: IMG_W, height: IMG_H, opacity: 0.85 },
+  // Soft blue halo just around the ring (3.5px band)
+  halo: { position: 'absolute', width: 98, height: 98, borderRadius: 49, borderWidth: 3.5, borderColor: 'rgba(11,74,162,0.25)' },
+  // Whole image area, centring the ring and the hand on the same point in the middle of the picture
+  // (the 20px-up shift was removed once the fade drew properly; user's choice, 2026-12-11)
+  center: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
+  // Emoji draw a little below the middle of their text box on Android: 4px up puts the hand on the ring's centre
+  hand: { width: 90, height: 90, alignItems: 'center', justifyContent: 'center', transform: [{ translateY: -4 }] },
   finger: { position: 'absolute' },
   // web: filter drop-shadow(0 3px 6px rgba(0,0,0,0.25)); padding keeps the shadow from being clipped
   emoji: {
@@ -146,8 +196,9 @@ const s = StyleSheet.create({
   text: { fontSize: 12, lineHeight: 20, color: '#9ca3af', fontFamily: fonts.regular, marginTop: 4 },
   next: {
     alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    paddingVertical: 10, borderRadius: 16, overflow: 'hidden', elevation: 8,
-    shadowColor: '#a855f7', shadowOpacity: 0.4, shadowRadius: 10, shadowOffset: { width: 0, height: 6 },
+    // Solid brand blue with a soft blue shadow (design; user's choice, 2026-12-11; was purple → pink)
+    paddingVertical: 10, borderRadius: 16, overflow: 'hidden', elevation: 8, backgroundColor: '#0b4aa2',
+    shadowColor: '#0b4aa2', shadowOpacity: 0.35, shadowRadius: 10, shadowOffset: { width: 0, height: 6 },
   },
   shine: { position: 'absolute', top: 0, bottom: 0, width: 80, backgroundColor: 'rgba(255,255,255,0.25)' },
   nextText: { fontSize: 14, fontFamily: fonts.bold, color: '#fff' },

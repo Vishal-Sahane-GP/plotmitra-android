@@ -2,33 +2,35 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
-  useWindowDimensions,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CheckCircle2, Trash2 } from 'lucide-react-native';
+import { AlertTriangle, Check, CheckCircle2, ChevronLeft, Smartphone } from 'lucide-react-native';
 import { useAuth } from '@/auth/AuthContext';
 import { OtpInput, type OtpInputHandle } from '@/components/OtpInput';
-import { useBackClose } from '@/components/ui';
+import { C, useBackClose } from '@/components/ui';
 import { ApiError, authApi } from '@/lib/api';
 import { OTP_LENGTH, OTP_RESEND_SECONDS } from '@/lib/config';
 import { fonts } from '@/lib/fonts';
+import { prefetchBookmarks } from '@/lib/bookmarks';
 import { clearConsentPending } from '@/lib/consentApi';
 import { isPlanActive } from '@/lib/plans';
 import { clearAuth } from '@/lib/storage';
 
 /**
- * Delete account (Account page → "Delete account"). Same see-through card as the login screen.
- * warn → OTP sent to the user's own number (same send-otp as login) → DELETE /auth/account { otp } → done.
+ * Delete account (Account page → "Delete account"). Full page, same look as the Account page.
+ * warn (tick "I understand" → Continue → "Verify it's you" popup → Send OTP)
+ * → OTP sent to the user's own number (same send-otp as login) → DELETE /auth/account { otp } → done.
  */
 
-const RED = '#dc2626';
+const RED = C.red;
 const FAILED = "Couldn't delete your account. Please try again.";
 
 /** Server's own message for network problems and 4xx (e.g. wrong OTP); our text for 404 / 5xx */
@@ -37,7 +39,6 @@ const msg = (e: unknown, fallback: string) =>
 
 export default function DeleteAccount() {
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
   const { user, logout } = useAuth();
 
   const [step, setStep] = useState<'warn' | 'otp' | 'done'>('warn');
@@ -45,14 +46,23 @@ export default function DeleteAccount() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [timer, setTimer] = useState(0);
+  const [agreed, setAgreed] = useState(false);
+  const [sendOpen, setSendOpen] = useState(false);
+  const [savedCount, setSavedCount] = useState<number | null>(null);
   const otpRef = useRef<OtpInputHandle>(null);
 
   // The backend stores "91XXXXXXXXXX"; send-otp takes the 10-digit number, as on the login screen
   const mobile10 = (user?.mobile ?? '').replace(/\D/g, '').slice(-10);
   const shown = mobile10 ? `+91 ${mobile10.slice(0, 5)} ${mobile10.slice(5)}` : 'your mobile number';
+  const shownPlain = mobile10 ? `+91${mobile10}` : 'your account';
   const paidPlan = isPlanActive(user) && user?.expires_at
     ? `${user.plan_name} plan (active until ${new Date(user.expires_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })})`
     : null;
+
+  // Only for the "Saved plots (n)" line on the warning
+  useEffect(() => {
+    prefetchBookmarks().then((l) => setSavedCount(l.length)).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (timer <= 0) return;
@@ -90,6 +100,7 @@ export default function DeleteAccount() {
     try {
       await authApi.sendOtp(mobile10);
       setOtp('');
+      setSendOpen(false);
       setStep('otp');
       setTimer(OTP_RESEND_SECONDS);
     } catch (e) {
@@ -133,90 +144,132 @@ export default function DeleteAccount() {
     }
   };
 
+  const openSend = () => { setError(''); setSendOpen(true); };
+  const closeSend = () => { if (!loading) { setSendOpen(false); setError(''); } };
+  const headerBack = () => {
+    if (loading) return;
+    if (step === 'otp') goBackToWarn();
+    else close();
+  };
+
   return (
-    <KeyboardAvoidingView behavior="padding" style={styles.overlay}>
-      <ScrollView
-        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + height * 0.1, paddingBottom: insets.bottom + 20 }]}
-        keyboardShouldPersistTaps="handled"
-        bounces={false}
-      >
-        <View style={styles.card}>
-          {step === 'warn' && (
-            <View style={styles.section}>
-              <View style={styles.header}>
-                <BackButton onPress={close} label="Cancel" disabled={loading} />
-              </View>
-              <View style={styles.iconWrap}><Trash2 size={26} color={RED} strokeWidth={2} /></View>
-              <Text style={[styles.title, { textAlign: 'center' }]}>Delete your account?</Text>
+    <KeyboardAvoidingView behavior="padding" style={[styles.page, { paddingTop: insets.top + 12 }]}>
+      <View style={styles.head}>
+        {step !== 'done' && (
+          <Pressable onPress={headerBack} disabled={loading} style={[styles.back, loading && { opacity: 0.4 }]} accessibilityLabel={step === 'otp' ? 'Back' : 'Cancel'}>
+            <ChevronLeft size={16} color={C.dark} />
+          </Pressable>
+        )}
+        <Text style={styles.headTitle}>Delete account</Text>
+      </View>
 
-              <View style={{ gap: 8 }}>
-                <Text style={styles.body}>This permanently deletes your PlotMitra account and the data linked to it, such as your saved plots.</Text>
-                {paidPlan && <Text style={styles.body}>Your <Text style={styles.strong}>{paidPlan}</Text> will end.</Text>}
-                <Text style={[styles.body, styles.strong]}>This cannot be undone.</Text>
-                <Text style={styles.body}>We&apos;ll send an OTP to <Text style={styles.strong}>{shown}</Text> to confirm.</Text>
+      <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" bounces={false}>
+        {step === 'warn' && (
+          <View style={{ gap: 12 }}>
+            <View style={styles.card}>
+              <View style={styles.warnIcon}><AlertTriangle size={20} color={RED} strokeWidth={2.2} /></View>
+              <Text style={styles.cardTitle}>This can&apos;t be undone</Text>
+              <Text style={styles.cardSub}>Deleting {shownPlain} permanently removes:</Text>
+              <View style={{ gap: 8, marginTop: 4 }}>
+                <Bullet text="Profile and mobile number" />
+                <Bullet text={savedCount != null ? `Saved plots (${savedCount})` : 'Saved plots'} />
+                <Bullet text="My Properties uploads" />
+                <Bullet text="Report and download history" />
+                {paidPlan && <Bullet text={`Your ${paidPlan}`} />}
               </View>
+            </View>
 
-              {!!error && <ErrorLine error={error} />}
-              <RedButton label="Send OTP" loading={loading} onPress={sendOtp} />
-              <Pressable onPress={close} disabled={loading} hitSlop={8} style={{ alignSelf: 'center' }}>
-                <Text style={styles.cancel}>Cancel</Text>
+            <Pressable
+              onPress={() => setAgreed((v) => !v)}
+              style={styles.checkCard}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: agreed }}
+            >
+              <View style={[styles.checkbox, agreed && styles.checkboxOn]}>
+                {agreed && <Check size={14} color="#fff" strokeWidth={3} />}
+              </View>
+              <Text style={styles.checkLabel}>I understand my data will be deleted</Text>
+            </Pressable>
+          </View>
+        )}
+
+        {step === 'otp' && (
+          <View style={[styles.card, { gap: 16 }]}>
+            <View style={{ gap: 4 }}>
+              <Text style={styles.cardTitle}>Confirm deletion</Text>
+              <Text style={styles.cardSub}>Code sent to {shown}</Text>
+            </View>
+            <OtpInput ref={otpRef} value={otp} onChange={(v) => { setOtp(v); setError(''); }} error={!!error} />
+            {!!error && <ErrorLine error={error} center />}
+            {timer > 0 ? (
+              <Text style={styles.muted}>Resend OTP in 0:{String(timer).padStart(2, '0')}</Text>
+            ) : (
+              <Pressable onPress={resend} disabled={loading} hitSlop={8} style={{ alignSelf: 'center' }}>
+                <Text style={styles.link}>Resend OTP</Text>
               </Pressable>
-            </View>
-          )}
+            )}
+          </View>
+        )}
 
-          {step === 'otp' && (
-            <View style={styles.section}>
-              <View style={styles.header}>
-                <BackButton onPress={goBackToWarn} label="Back" disabled={loading} />
-                <View style={{ gap: 4, flex: 1 }}>
-                  <Text style={styles.title}>Confirm deletion</Text>
-                  <Text style={styles.sub}>Code sent to {shown}</Text>
-                </View>
-              </View>
-
-              <OtpInput ref={otpRef} value={otp} onChange={(v) => { setOtp(v); setError(''); }} error={!!error} />
-              {!!error && <ErrorLine error={error} center />}
-
-              <RedButton label="Delete my account" loading={loading} disabled={otp.length !== OTP_LENGTH} onPress={confirmDelete} />
-
-              {timer > 0 ? (
-                <Text style={styles.muted}>Resend OTP in 0:{String(timer).padStart(2, '0')}</Text>
-              ) : (
-                <Pressable onPress={resend} disabled={loading} hitSlop={8} style={{ alignSelf: 'center' }}>
-                  <Text style={styles.link}>Resend OTP</Text>
-                </Pressable>
-              )}
-            </View>
-          )}
-
-          {step === 'done' && (
-            <View style={styles.section}>
-              <View style={[styles.iconWrap, { backgroundColor: '#dcfce7' }]}><CheckCircle2 size={28} color="#16a34a" strokeWidth={2} /></View>
-              <View style={{ gap: 8 }}>
-                <Text style={[styles.title, { textAlign: 'center' }]}>Account deleted</Text>
-                <Text style={[styles.body, { textAlign: 'center' }]}>
-                  Your PlotMitra account has been deleted. You can sign up again anytime with your mobile number.
-                </Text>
-              </View>
-              <Pressable onPress={finish} style={({ pressed }) => [styles.button, { backgroundColor: '#111827' }, pressed && { transform: [{ scale: 0.98 }] }]}>
-                <Text style={styles.buttonText}>OK</Text>
-              </Pressable>
-            </View>
-          )}
-        </View>
+        {step === 'done' && (
+          <View style={[styles.card, { alignItems: 'center', gap: 10 }]}>
+            <View style={[styles.doneIcon]}><CheckCircle2 size={28} color="#16a34a" strokeWidth={2} /></View>
+            <Text style={[styles.cardTitle, { textAlign: 'center' }]}>Account deleted</Text>
+            <Text style={[styles.body, { textAlign: 'center' }]}>
+              Your PlotMitra account has been deleted. You can sign up again anytime with your mobile number.
+            </Text>
+          </View>
+        )}
       </ScrollView>
+
+      <View style={[styles.bottom, { paddingBottom: insets.bottom + 16 }]}>
+        {step === 'warn' && (
+          <>
+            <RedButton label="Continue" loading={false} disabled={!agreed} onPress={openSend} />
+            <Pressable onPress={close} style={({ pressed }) => [styles.button, styles.keepBtn, pressed && { transform: [{ scale: 0.98 }] }]}>
+              <Text style={styles.keepText}>Keep my account</Text>
+            </Pressable>
+          </>
+        )}
+        {step === 'otp' && (
+          <RedButton label="Delete my account" loading={loading} disabled={otp.length !== OTP_LENGTH} onPress={confirmDelete} />
+        )}
+        {step === 'done' && (
+          <Pressable onPress={finish} style={({ pressed }) => [styles.button, { backgroundColor: C.dark }, pressed && { transform: [{ scale: 0.98 }] }]}>
+            <Text style={styles.buttonText}>OK</Text>
+          </Pressable>
+        )}
+      </View>
+
+      {/* "Verify it's you" popup: Continue → here → Send OTP */}
+      <Modal visible={sendOpen} transparent animationType="fade" statusBarTranslucent onRequestClose={closeSend}>
+        <View style={styles.backdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={closeSend} accessibilityLabel="Close" />
+          <View style={styles.popup}>
+            <View style={styles.popupIcon}><Smartphone size={24} color={RED} strokeWidth={2} /></View>
+            <Text style={styles.popupTitle}>Verify it&apos;s you</Text>
+            <Text style={styles.popupSub}>We&apos;ll send a {OTP_LENGTH}-digit OTP to confirm deletion</Text>
+            <View style={styles.numberPill}><Text style={styles.numberText}>{shown}</Text></View>
+            {!!error && <ErrorLine error={error} center />}
+            <View style={{ alignSelf: 'stretch' }}>
+              <RedButton label="Send OTP" loading={loading} onPress={sendOtp} />
+            </View>
+            <Pressable onPress={closeSend} disabled={loading} hitSlop={8}>
+              <Text style={styles.cancel}>Cancel</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
 
-function BackButton({ onPress, label, disabled }: { onPress: () => void; label: string; disabled?: boolean }) {
+function Bullet({ text }: { text: string }) {
   return (
-    <Pressable onPress={onPress} disabled={disabled} hitSlop={10} style={[styles.backBtn, disabled && { opacity: 0.4 }]} accessibilityLabel={label}>
-      <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-        <Path d="M19 12H5" stroke="#6b7280" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-        <Path d="m11 18-6-6 6-6" stroke="#6b7280" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-      </Svg>
-    </Pressable>
+    <View style={styles.bulletRow}>
+      <View style={styles.dot} />
+      <Text style={styles.bulletText}>{text}</Text>
+    </View>
   );
 }
 
@@ -246,24 +299,40 @@ function RedButton({ label, loading, disabled, onPress }: { label: string; loadi
   );
 }
 
-// Matches the login screen
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(10,6,22,0.85)' },
-  scroll: { flexGrow: 1, paddingHorizontal: 16, alignItems: 'center' },
-  card: { width: '100%', maxWidth: 360, backgroundColor: '#fff', borderRadius: 16, overflow: 'hidden', elevation: 12 },
-  section: { padding: 24, gap: 20 },
-  header: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginBottom: -12 },
-  backBtn: { width: 36, height: 36, marginLeft: -8, marginTop: -4, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
-  iconWrap: { alignSelf: 'center', width: 56, height: 56, borderRadius: 28, backgroundColor: '#fee2e2', alignItems: 'center', justifyContent: 'center' },
-  title: { fontSize: 20, fontFamily: fonts.semibold, color: '#111827' },
-  sub: { fontSize: 14, fontFamily: fonts.regular, color: '#6b7280' },
-  body: { fontSize: 14, lineHeight: 21, fontFamily: fonts.regular, color: '#4b5563' },
-  strong: { fontFamily: fonts.semibold, color: '#111827' },
+  page: { flex: 1, backgroundColor: C.page },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, marginBottom: 16 },
+  back: { width: 36, height: 36, borderRadius: 18, backgroundColor: C.chip, alignItems: 'center', justifyContent: 'center' },
+  headTitle: { fontSize: 20, fontFamily: fonts.extrabold, color: C.dark },
+  scroll: { flexGrow: 1, paddingHorizontal: 16, paddingBottom: 16 },
+  card: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 16 },
+  warnIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: '#fdecec', alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  cardTitle: { fontSize: 16, fontFamily: fonts.bold, color: C.dark },
+  cardSub: { marginTop: 6, fontSize: 12.5, lineHeight: 18, fontFamily: fonts.regular, color: C.faint },
+  bulletRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: RED },
+  bulletText: { flex: 1, fontSize: 13, fontFamily: fonts.semibold, color: C.dark },
+  checkCard: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  checkbox: { width: 20, height: 20, borderRadius: 4, borderWidth: 1.5, borderColor: '#9aa1ab', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
+  checkboxOn: { backgroundColor: RED, borderColor: RED },
+  checkLabel: { flex: 1, fontSize: 13, fontFamily: fonts.semibold, color: C.dark },
+  doneIcon: { width: 56, height: 56, borderRadius: 28, backgroundColor: '#dcfce7', alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
+  body: { fontSize: 13.5, lineHeight: 20, fontFamily: fonts.regular, color: '#4b5563' },
+  bottom: { paddingHorizontal: 16, paddingTop: 8, gap: 10 },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   error: { flexShrink: 1, fontSize: 12, fontFamily: fonts.semibold, color: '#ef4444' },
-  button: { height: 48, borderRadius: 10, backgroundColor: RED, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  buttonText: { color: '#fff', fontSize: 15, fontFamily: fonts.semibold },
-  cancel: { fontSize: 14, fontFamily: fonts.semibold, color: '#6b7280' },
-  muted: { fontSize: 14, fontFamily: fonts.regular, color: '#9ca3af', textAlign: 'center' },
-  link: { fontSize: 14, fontFamily: fonts.semibold, color: '#0b4aa2' },
+  button: { height: 48, borderRadius: 12, backgroundColor: RED, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  buttonText: { color: '#fff', fontSize: 15, fontFamily: fonts.bold },
+  keepBtn: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border },
+  keepText: { color: C.dark, fontSize: 14, fontFamily: fonts.bold },
+  cancel: { fontSize: 14, fontFamily: fonts.semibold, color: C.faint },
+  muted: { fontSize: 13.5, fontFamily: fonts.regular, color: '#9ca3af', textAlign: 'center' },
+  link: { fontSize: 13.5, fontFamily: fonts.semibold, color: '#0b4aa2' },
+  backdrop: { flex: 1, backgroundColor: 'rgba(10,6,22,0.55)', alignItems: 'center', justifyContent: 'center', padding: 24 },
+  popup: { width: '100%', maxWidth: 340, backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center', gap: 12, elevation: 12 },
+  popupIcon: { width: 56, height: 56, borderRadius: 16, backgroundColor: '#fdecec', alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
+  popupTitle: { fontSize: 18, fontFamily: fonts.extrabold, color: C.dark },
+  popupSub: { fontSize: 13, lineHeight: 19, fontFamily: fonts.regular, color: C.faint, textAlign: 'center' },
+  numberPill: { alignSelf: 'stretch', backgroundColor: C.chip, borderRadius: 12, paddingVertical: 12, alignItems: 'center', marginVertical: 4 },
+  numberText: { fontSize: 15, fontFamily: fonts.bold, color: C.dark, letterSpacing: 0.4 },
 });

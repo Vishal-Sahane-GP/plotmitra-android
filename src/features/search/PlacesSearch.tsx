@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { MapPin, Search, UserRound, X } from 'lucide-react-native';
+import { Lock, MapPin, Search, UserRound, X } from 'lucide-react-native';
 import { useAuth } from '@/auth/AuthContext';
-import { Gradient } from '@/components/Gradient';
+import { api, ApiError } from '@/lib/api';
 import { API_ROOT } from '@/lib/config';
 import { events } from '@/lib/events';
 import { fonts } from '@/lib/fonts';
 import type { PlaceSelection } from '@/lib/types';
-import { useLiveZoom } from '@/map/MapContext';
+
+const BRAND = '#0b4aa2';
 
 const API_KEY = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ?? '';
 /** Each list in the dropdown shows at most this many */
@@ -24,6 +25,21 @@ type Village = {
   bounds: [[number, number], [number, number]];
   properties?: { taluka?: string; district?: string };
 };
+
+/** One gut of the picked village, from the backend's /search/gut (a point inside the plot, lng/lat) */
+export type GutResult = { gut: string; lat: number; lng: number; bounds?: [[number, number], [number, number]] | null };
+
+/** The gut part typed after "<village>, ": "26", "26/1", or "Gut 26" (the text shown after a pick) */
+const gutTyped = (rest: string) => rest.trim().replace(/^gut\s*/i, '').trim();
+const isGutText = (t: string) => /^[0-9/]*$/.test(t);
+
+function gutErrorText(e: unknown) {
+  const status = e instanceof ApiError ? e.status : 0;
+  if (status === 404) return 'Gut search is not available yet';
+  if (status === 429) return 'Too many searches, please wait a minute';
+  if (status === 401) return 'Please log in again to search';
+  return "Couldn't load gut numbers";
+}
 
 /**
  * Readable reason for a failed Google request. REQUEST_DENIED is not only "API not enabled":
@@ -95,29 +111,27 @@ export function GoogleIcon({ size = 12 }: { size?: number }) {
   );
 }
 
-/** Purple→pink circle with the first letter of the user's name; a white user icon when there is no name */
+/** Brand-blue circle with the first letter of the user's name; a white user icon when there is no name */
 function ProfileAvatar() {
   const { user } = useAuth();
   const letter = user?.name?.trim().charAt(0).toUpperCase();
   return (
     <>
-      <Gradient />
       {letter ? <Text style={s.avatarText}>{letter}</Text> : <UserRound size={17} color="#fff" strokeWidth={2.4} />}
     </>
   );
 }
 
-/** Own component so only this badge re-renders while the map zooms */
-function ZoomBadge() {
-  const zoom = useLiveZoom();
-  return <Text style={s.zoom}>z{zoom.toFixed(1)}</Text>;
-}
-
-export function PlacesSearch({ onSelect, onMenu, onClear }: {
+export function PlacesSearch({ onSelect, onMenu, onClear, onGut, onDropChange }: {
   onSelect: (p: PlaceSelection) => void; onMenu: () => void;
   /** ✕ in the search bar */
   onClear?: () => void;
+  /** true while anything shows below the bar (results, gut list, login card, notice) */
+  onDropChange?: (open: boolean) => void;
+  /** A gut was picked: fly there and open its plot. true = opened, false = not found on the map, null = cancelled */
+  onGut: (g: GutResult) => Promise<boolean | null>;
 }) {
+  const { isLoggedIn } = useAuth();
   const [query, setQuery] = useState('');
   const [predictions, setPredictions] = useState<Prediction[]>([]);
   const [villages, setVillages] = useState<Village[]>([]);
@@ -131,9 +145,20 @@ export function PlacesSearch({ onSelect, onMenu, onClear }: {
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reqId = useRef(0);
   const input = useRef<TextInputInstance>(null);
+  // Logged out: the box opens a "Login required" card instead of the keyboard
+  const [loginCard, setLoginCard] = useState(false);
+  // Gut search: the village picked from the list; the box then reads "<village>, <gut>"
+  const [gutVillage, setGutVillage] = useState<Village | null>(null);
+  const [guts, setGuts] = useState<GutResult[]>([]);
+  const [gutsFor, setGutsFor] = useState<string | null>(null);   // the gut text these results are for
+  const [gutLoading, setGutLoading] = useState(false);
+  const [gutError, setGutError] = useState<string | null>(null);
+  // One-line message under the bar after a gut pick / Enter ("Enter a gut number", "Couldn't open …")
+  const [notice, setNotice] = useState<string | null>(null);
+  const gutReq = useRef(0);
 
   useEffect(() => () => { if (debounce.current) clearTimeout(debounce.current); }, []);
-  useEffect(() => events.mapTap.on(() => setKeepOpen(false)), []);
+  useEffect(() => events.mapTap.on(() => { setKeepOpen(false); setLoginCard(false); setNotice(null); }), []);
 
   const fetchPredictions = async (q: string, id: number) => {
     // No key in this build (EXPO_PUBLIC_GOOGLE_MAPS_API_KEY missing in .env / EAS): don't call Google at all
@@ -168,17 +193,92 @@ export function PlacesSearch({ onSelect, onMenu, onClear }: {
     if (id === reqId.current) setLoading(false);
   };
 
+  /** Guts of the village starting with `q` ("" = the first ones). null when dropped (newer request) or failed. */
+  const loadGuts = async (v: Village, q: string): Promise<GutResult[] | null> => {
+    const id = ++gutReq.current;
+    setGutLoading(true); setGutError(null);
+    try {
+      const url = `${API_ROOT}/search/gut?village=${encodeURIComponent(v.name)}`
+        + `&taluka=${encodeURIComponent(v.properties?.taluka ?? '')}`
+        + `&district=${encodeURIComponent(v.properties?.district ?? '')}&q=${encodeURIComponent(q)}`;
+      const list = await api<GutResult[]>(url);
+      if (id !== gutReq.current) return null;
+      const rows = Array.isArray(list) ? list : [];
+      setGuts(rows); setGutsFor(q);
+      return rows;
+    } catch (e) {
+      if (id !== gutReq.current) return null;
+      setGuts([]); setGutsFor(q);
+      setGutError(gutErrorText(e));
+      if (e instanceof ApiError && e.status === 401) events.openLogin.emit();
+      return null;
+    } finally {
+      if (id === gutReq.current) setGutLoading(false);
+    }
+  };
+
+  const leaveGutMode = () => {
+    gutReq.current++;
+    setGutVillage(null); setGuts([]); setGutsFor(null); setGutLoading(false); setGutError(null);
+  };
+
+  /** Typing after "<village>, " */
+  const changeGut = (v: string, village: Village) => {
+    setQuery(v); setSelected(false); setNotice(null);
+    if (debounce.current) clearTimeout(debounce.current);
+    const t = gutTyped(v.slice(village.name.length + 2));
+    if (!isGutText(t)) { gutReq.current++; setGuts([]); setGutsFor(t); setGutLoading(false); setGutError('Type a gut number, like 26 or 26/1'); return; }
+    debounce.current = setTimeout(() => loadGuts(village, t), 280);
+  };
+
+  const showLogin = () => { Keyboard.dismiss(); input.current?.blur(); setLoginCard(true); };
+
   const change = (v: string) => {
+    if (gutVillage) {
+      if (v.startsWith(`${gutVillage.name}, `)) { changeGut(v, gutVillage); return; }
+      // The "<village>, " part was erased: back to the normal village / place search
+      leaveGutMode();
+    }
+    setNotice(null);
     setQuery(v); setSelected(false); setError(null); setKeepOpen(false);
     if (debounce.current) clearTimeout(debounce.current);
     if (v.trim().length < 3 || parseCoords(v)) { reqId.current++; setPredictions([]); setVillages([]); setLoading(false); return; }
     debounce.current = setTimeout(() => search(v.trim()), 280);
   };
 
+  // The map flies to the village as before; the box then waits for a gut number ("<village>, ")
+  // and lists the village's first guts
   const pickVillage = (v: Village) => {
-    Keyboard.dismiss(); setKeepOpen(false);
-    setQuery(v.name); setPredictions([]); setVillages([]); setSelected(true);
+    if (debounce.current) clearTimeout(debounce.current);
+    reqId.current++; setLoading(false);
+    setPredictions([]); setVillages([]); setError(null); setNotice(null);
+    setGutVillage(v); setGuts([]); setGutsFor(null);
+    setQuery(`${v.name}, `); setSelected(false); setKeepOpen(true);
     onSelect({ name: v.name, center: v.center, bounds: v.bounds, properties: v.properties });
+    input.current?.focus();
+    loadGuts(v, '');
+  };
+
+  const pickGut = async (g: GutResult, village: Village) => {
+    if (debounce.current) clearTimeout(debounce.current);
+    gutReq.current++; setGutLoading(false);
+    Keyboard.dismiss(); setKeepOpen(false); setNotice(null);
+    setQuery(`${village.name}, Gut ${g.gut}`); setSelected(true);
+    const opened = await onGut(g);
+    if (opened === false) setNotice(`Couldn't open Gut ${g.gut}, tap it on the map`);
+  };
+
+  /** Enter / search button after "<village>, ": only the exact gut opens; otherwise the list stays to tap from */
+  const submitGut = async (village: Village) => {
+    const t = gutTyped(query.slice(village.name.length + 2));
+    if (!t) { Keyboard.dismiss(); setKeepOpen(false); setNotice('Enter a gut number'); return; }
+    if (!isGutText(t)) { Keyboard.dismiss(); return; }
+    if (debounce.current) clearTimeout(debounce.current);
+    const list = gutsFor === t && !gutLoading ? guts : await loadGuts(village, t);
+    if (!list) return;   // failed (message already in the list) or replaced by newer typing
+    const g = list.find((x) => x.gut === t);
+    if (g) pickGut(g, village);
+    else { Keyboard.dismiss(); setKeepOpen(true); setNotice(`Gut ${t} not found in ${village.name}`); }
   };
 
   const pick = async (p: Prediction) => {
@@ -205,6 +305,8 @@ export function PlacesSearch({ onSelect, onMenu, onClear }: {
   };
 
   const submit = () => {
+    if (!isLoggedIn) { showLogin(); return; }
+    if (gutVillage) { submitGut(gutVillage); return; }
     const c = parseCoords(query);
     if (c) { Keyboard.dismiss(); setSelected(true); onSelect({ name: 'Location', center: c, isCoordinate: true }); return; }
     // Enter picks the only result there is
@@ -217,8 +319,14 @@ export function PlacesSearch({ onSelect, onMenu, onClear }: {
     }
   };
 
-  const clear = () => { onClear?.(); reqId.current++; setKeepOpen(false); setQuery(''); setPredictions([]); setVillages([]); setError(null); setLoading(false); input.current?.focus(); };
-  const coords = parseCoords(query);
+  const clear = () => {
+    if (debounce.current) clearTimeout(debounce.current);
+    leaveGutMode(); setNotice(null); setLoginCard(false);
+    onClear?.(); reqId.current++; setKeepOpen(false); setQuery(''); setPredictions([]); setVillages([]); setError(null); setLoading(false);
+    if (isLoggedIn) input.current?.focus();
+  };
+
+  const coords = gutVillage ? null : parseCoords(query);
   const hasResults = villages.length > 0 || predictions.length > 0;
   const empty = focused && !selected && !loading && !error && !coords && query.trim().length >= 3 && !hasResults;
   // Villages lead only when the text is a village's exact name; otherwise Google places (cities, areas) lead.
@@ -226,7 +334,14 @@ export function PlacesSearch({ onSelect, onMenu, onClear }: {
   const shownVillages = predictions.length > 0 ? villages.slice(0, MAX_VILLAGES_WITH_PLACES) : villages;
   // Full error card only when there is nothing else; with villages on screen, a one-line note
   const showError = !!error && villages.length === 0;
-  const showDrop = (focused || keepOpen) && !selected && (hasResults || empty || showError || !!coords);
+  const showDrop = !gutVillage && (focused || keepOpen) && !selected && (hasResults || empty || showError || !!coords);
+  const showGutDrop = !!gutVillage && (focused || keepOpen) && !selected;
+  const showLoginCard = loginCard && !isLoggedIn;
+  const showNotice = !!notice && !showGutDrop && !showDrop;
+  const dropOpen = showLoginCard || showNotice || showGutDrop || showDrop;
+  useEffect(() => { onDropChange?.(dropOpen); }, [dropOpen, onDropChange]);
+  // Only the row Enter would open (the exact typed gut) is highlighted
+  const typedGut = gutVillage ? gutTyped(query.slice(gutVillage.name.length + 2)) : '';
 
   const villageSection = shownVillages.length > 0 && (
     <View key="villages">
@@ -273,25 +388,76 @@ export function PlacesSearch({ onSelect, onMenu, onClear }: {
           style={({ pressed }) => [s.menu, !loading && s.avatar, pressed && { transform: [{ scale: 0.92 }] }]}>
           {loading ? <ActivityIndicator size="small" color="#3B82F6" /> : <ProfileAvatar />}
         </Pressable>
-        <TextInput
-          ref={input}
-          value={query}
-          onChangeText={change}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onSubmitEditing={submit}
-          placeholder="Search Maharashtra..."
-          placeholderTextColor="#9ca3af"
-          autoCorrect={false}
-          autoCapitalize="none"
-          returnKeyType="search"
-          style={s.input}
-        />
+        <View style={s.inputBox}>
+          <TextInput
+            ref={input}
+            value={query}
+            onChangeText={change}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            onSubmitEditing={submit}
+            placeholder="Search Maharashtra..."
+            placeholderTextColor="#9ca3af"
+            autoCorrect={false}
+            autoCapitalize="none"
+            returnKeyType="search"
+            editable={isLoggedIn}
+            style={s.input}
+          />
+          {/* Logged out: a tap shows "Login required" instead of opening the keyboard */}
+          {!isLoggedIn && (
+            <Pressable onPress={showLogin} style={StyleSheet.absoluteFill} accessibilityRole="button"
+              accessibilityLabel="Search Maharashtra, login required" />
+          )}
+        </View>
         {!!query && (
           <Pressable onPress={clear} hitSlop={8} style={s.clear}><X size={12} color="#6b7280" strokeWidth={2.5} /></Pressable>
         )}
-        <ZoomBadge />
+        <Pressable onPress={submit} hitSlop={6} accessibilityLabel="Search"
+          style={({ pressed }) => [s.searchBtn, pressed && { transform: [{ scale: 0.92 }] }]}>
+          <Search size={16} color="#fff" strokeWidth={2.6} />
+        </Pressable>
       </View>
+
+      {showLoginCard && (
+        <View style={[s.drop, s.state]}>
+          <View style={s.lockBox}><Lock size={18} color={BRAND} strokeWidth={2.4} /></View>
+          <Text style={s.stateTitle}>Login required</Text>
+          <Text style={[s.sub, { textAlign: 'center' }]}>Please log in to search villages, places, coordinates and gut numbers</Text>
+          <Pressable onPress={() => { setLoginCard(false); events.openLogin.emit(); }}
+            style={({ pressed }) => [s.loginBtn, pressed && { opacity: 0.85 }]}>
+            <Text style={s.loginText}>Log in</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {showNotice && (
+        <View style={s.drop}><Text style={s.notice}>{notice}</Text></View>
+      )}
+
+      {showGutDrop && gutVillage && (
+        <View style={s.drop}>
+          <Text style={s.gutHeader} numberOfLines={1}>Gut numbers · {gutVillage.name}</Text>
+          {!!notice && !gutError && <Text style={s.gutNotice}>{notice}</Text>}
+          {gutError ? (
+            <Text style={s.inlineError}>{gutError}</Text>
+          ) : guts.length > 0 ? (
+            <ScrollView style={{ maxHeight: 232 }} keyboardShouldPersistTaps="handled" persistentScrollbar>
+              {guts.map((g, i) => (
+                <Pressable key={g.gut} onPress={() => pickGut(g, gutVillage)}
+                  style={({ pressed }) => [s.gutItem, i > 0 && s.itemSep, (g.gut === typedGut || pressed) && s.gutActive]}>
+                  <Text style={s.gutLabel}>Gut </Text>
+                  <Text style={s.gutNumber}>{g.gut}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          ) : gutLoading || gutsFor === null ? (
+            <View style={s.gutState}><ActivityIndicator size="small" color={BRAND} /></View>
+          ) : !notice && (
+            <Text style={s.gutEmpty}>No gut found in {gutVillage.name}</Text>
+          )}
+        </View>
+      )}
 
       {showDrop && (
         <View style={s.drop}>
@@ -335,13 +501,30 @@ const s = StyleSheet.create({
   },
   menu: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center' },
   avatar: {
-    borderRadius: 15, overflow: 'hidden',
-    boxShadow: '0px 3px 8px rgba(168,85,247,0.35)',
+    borderRadius: 15, overflow: 'hidden', backgroundColor: '#0b4aa2',
+    // Design: blue shadow
+    boxShadow: '0px 3px 8px rgba(11,74,162,0.35)',
   },
   avatarText: { fontSize: 14, fontFamily: fonts.bold, color: '#fff', includeFontPadding: false },
-  input: { flex: 1, fontSize: 16, color: '#374151', fontFamily: fonts.regular, paddingVertical: 0 },
+  inputBox: { flex: 1, alignSelf: 'stretch', justifyContent: 'center' },
+  input: { fontSize: 16, color: '#4a5260', fontFamily: fonts.regular, paddingVertical: 0 },
   clear: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#e5e7eb', alignItems: 'center', justifyContent: 'center' },
-  zoom: { fontSize: 10, fontFamily: 'monospace', fontWeight: '700', color: '#a855f7', backgroundColor: '#faf5ff', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, overflow: 'hidden' },
+  searchBtn: {
+    width: 32, height: 32, borderRadius: 16, backgroundColor: BRAND, alignItems: 'center', justifyContent: 'center',
+    boxShadow: '0px 3px 8px rgba(0,0,0,0.18)',
+  },
+  lockBox: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#eff6ff', alignItems: 'center', justifyContent: 'center' },
+  loginBtn: { marginTop: 12, backgroundColor: BRAND, borderRadius: 12, paddingHorizontal: 28, paddingVertical: 10 },
+  loginText: { fontSize: 14, fontFamily: fonts.semibold, color: '#fff' },
+  notice: { paddingHorizontal: 16, paddingVertical: 12, fontSize: 13, fontFamily: fonts.semibold, color: '#374151' },
+  gutHeader: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, fontSize: 11, fontFamily: fonts.semibold, color: BRAND, textTransform: 'uppercase', letterSpacing: 0.5 },
+  gutItem: { flexDirection: 'row', alignItems: 'baseline', paddingHorizontal: 16, paddingVertical: 12 },
+  gutActive: { backgroundColor: '#eff6ff' },
+  gutLabel: { fontSize: 15, fontFamily: fonts.regular, color: '#6b7280' },
+  gutNumber: { fontSize: 15, fontFamily: fonts.bold, color: '#111827' },
+  gutState: { paddingVertical: 18, alignItems: 'center' },
+  gutNotice: { paddingHorizontal: 16, paddingBottom: 8, fontSize: 12, fontFamily: fonts.semibold, color: '#dc2626' },
+  gutEmpty: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 14, fontSize: 13, fontFamily: fonts.regular, color: '#6b7280' },
   drop: { marginTop: 8, backgroundColor: '#fff', borderRadius: 16, overflow: 'hidden', elevation: 10 },
   count: { paddingHorizontal: 16, paddingVertical: 10, fontSize: 11, fontFamily: fonts.semibold, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 0.5 },
   item: { flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 16, paddingVertical: 12 },

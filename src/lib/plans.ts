@@ -11,7 +11,8 @@ export type Plan = {
   period: string;
   emoji: string;
   color: string;
-  /** card background when selected, and the pay button gradient (planconfig.js) */
+  /** color: brand red (Pro) / brand blue (Basic) per the PlotMitra Prototype v2 design;
+   *  bgColor: card background when selected; gradient: the Pay button (kept from planconfig.js) */
   bgColor: string;
   gradient?: [string, string];
   recommended?: boolean;
@@ -53,12 +54,12 @@ export const PLANS: { monthly: Plan[]; yearly: Plan[] } = {
     FREE,
     {
       id: 'basic-monthly', plan_id: 2, name: 'Basic', price: 352.82, priceLabel: '₹299', priceLabel1: '(excl GST)',
-      period: '30 days', emoji: '⚡', color: '#a855f7', bgColor: 'rgba(168,85,247,0.04)', gradient: ['#a855f7', '#ec4899'], recommended: true,
+      period: '30 days', emoji: '⚡', color: '#0b4aa2', bgColor: 'rgba(11,74,162,0.04)', gradient: ['#a855f7', '#ec4899'], recommended: true,
       purpose: 'Basic Monthly Subscription', remark: 'Basic monthly purchase', features: BASIC_PLAN_FEATURES,
     },
     {
       id: 'pro-monthly', plan_id: 3, name: 'Pro', price: 942.82, priceLabel: '₹799', priceLabel1: '(excl GST)',
-      period: '30 days', emoji: '👑', color: '#f59e0b', bgColor: 'rgba(245,158,11,0.04)', gradient: ['#f59e0b', '#ef4444'], isPro: true,
+      period: '30 days', emoji: '👑', color: '#e3262d', bgColor: 'rgba(227,38,45,0.04)', gradient: ['#f59e0b', '#ef4444'], isPro: true,
       purpose: 'Pro Monthly Subscription', remark: 'Pro monthly purchase', features: PRO_FEATURES,
     },
   ],
@@ -66,12 +67,12 @@ export const PLANS: { monthly: Plan[]; yearly: Plan[] } = {
     FREE,
     {
       id: 'basic-yearly', plan_id: 4, name: 'Basic', price: 3528.2, priceLabel: '₹2990', priceLabel1: '(excl GST)',
-      period: '365 days', emoji: '⚡', color: '#7c3aed', bgColor: 'rgba(124,58,237,0.05)', gradient: ['#7c3aed', '#db2777'], recommended: true,
+      period: '365 days', emoji: '⚡', color: '#0b4aa2', bgColor: 'rgba(11,74,162,0.04)', gradient: ['#7c3aed', '#db2777'], recommended: true,
       purpose: 'Basic Yearly Subscription', remark: 'Basic yearly purchase', features: BASIC_PLAN_FEATURES,
     },
     {
       id: 'pro-yearly', plan_id: 5, name: 'Pro', price: 9428.2, priceLabel: '₹7990', priceLabel1: '(excl GST)',
-      period: '365 days', emoji: '👑', color: '#d97706', bgColor: 'rgba(217,119,6,0.05)', gradient: ['#d97706', '#dc2626'], isPro: true,
+      period: '365 days', emoji: '👑', color: '#e3262d', bgColor: 'rgba(227,38,45,0.04)', gradient: ['#d97706', '#dc2626'], isPro: true,
       purpose: 'Pro Yearly Subscription', remark: 'Pro yearly purchase', features: PRO_FEATURES,
     },
   ],

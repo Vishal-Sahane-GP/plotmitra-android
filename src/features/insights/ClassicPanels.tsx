@@ -24,7 +24,7 @@ const inr = (v: unknown) => Number(v).toLocaleString('en-IN');
 function GradientButton({ label, onPress, style }: { label: string; onPress?: () => void; style?: StyleProp<ViewStyle> }) {
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [s.gradBtn, pressed && { opacity: 0.85 }, style]}>
-      <Gradient />
+      <Gradient from="#0b4aa2" to="#0b4aa2" />
       <Text style={s.gradBtnText}>{label}</Text>
     </Pressable>
   );
@@ -33,7 +33,7 @@ function GradientButton({ label, onPress, style }: { label: string; onPress?: ()
 function Loading({ text }: { text: string }) {
   return (
     <View style={s.loading}>
-      <ActivityIndicator size="small" color="#9333ea" />
+      <ActivityIndicator size="small" color="#0b4aa2" />
       <Text style={s.muted}>{text}</Text>
     </View>
   );
@@ -102,7 +102,7 @@ export function ClassicOwners({ info, onUpgrade }: { info: ParcelInfo | null; on
           {owners.map((o, i) => (
             <View key={i} style={s.ownerRow}>
               <View style={s.ownerNum}>
-                <Gradient from="#9333ea" to="#ec4899" />
+                <Gradient from="#0b4aa2" to="#0b4aa2" />
                 <Text style={s.ownerNumText}>{i + 1}</Text>
               </View>
               <Text style={s.ownerName}>{o.owner_name}</Text>
@@ -125,7 +125,7 @@ function YearPill({ value, years, onChange }: { value: string; years: string[]; 
       <Pressable onPress={() => setOpen(true)} style={s.pill}>
         <Text style={s.pillText}>📅</Text>
         <Text style={s.pillText}>{value}</Text>
-        <ChevronDown size={12} color="#7c3aed" style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }} />
+        <ChevronDown size={12} color="#0b4aa2" style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }} />
       </Pressable>
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
         <Pressable style={s.backdrop} onPress={() => setOpen(false)}>
@@ -133,8 +133,8 @@ function YearPill({ value, years, onChange }: { value: string; years: string[]; 
             <ScrollView>
               {years.map((y) => (
                 <Pressable key={y} onPress={() => { onChange(y); setOpen(false); }}
-                  style={[s.yearItem, y === value && { backgroundColor: '#f3e8ff' }]}>
-                  <Text style={[s.yearItemText, y === value && { color: '#7c3aed' }]}>{y}</Text>
+                  style={[s.yearItem, y === value && { backgroundColor: '#e6eefa' }]}>
+                  <Text style={[s.yearItemText, y === value && { color: '#0b4aa2' }]}>{y}</Text>
                 </Pressable>
               ))}
             </ScrollView>
@@ -145,9 +145,14 @@ function YearPill({ value, years, onChange }: { value: string; years: string[]; 
   );
 }
 
-export function ClassicRates({ info, onUpgrade }: { info: ParcelInfo | null; onUpgrade?: () => void }) {
+/** `year` / `onYear`: optional, so a summary outside (Land Insights' rate card) follows the picked year */
+export function ClassicRates({ info, onUpgrade, year: yearProp, onYear }: {
+  info: ParcelInfo | null; onUpgrade?: () => void; year?: string; onYear?: (y: string) => void;
+}) {
   const [years] = useState(() => financialYears());
-  const [year, setYear] = useState(years[0]);
+  const [ownYear, setOwnYear] = useState(years[0]);
+  const year = yearProp ?? ownYear;
+  const setYear = (y: string) => { setOwnYear(y); onYear?.(y); };
   const key = ratesKey(info, year);
   const { data, error, loading } = useCachedRequest<any>(key, () => fetchRates(info!, year));
 
@@ -298,7 +303,7 @@ const s = StyleSheet.create({
   locLine: { fontSize: 10, lineHeight: 16, paddingHorizontal: 4, fontFamily: fonts.regular },
   locLabel: { color: '#4b5563', fontFamily: fonts.regular },
   locValue: { color: '#374151', fontFamily: fonts.bold },
-  locGut: { color: '#9333ea', fontFamily: fonts.bold },
+  locGut: { color: '#0b4aa2', fontFamily: fonts.bold },
   dot: { color: '#d1d5db' },
   villageLevel: { color: '#d97706', fontFamily: fonts.bold },
 
@@ -307,7 +312,7 @@ const s = StyleSheet.create({
   ownerNumText: { fontSize: 8, fontFamily: fonts.bold, color: '#fff' },
   ownerName: { flex: 1, fontSize: 11, lineHeight: 14, fontFamily: fonts.semibold, color: '#1f2937' },
   badge: { fontSize: 9, fontFamily: fonts.bold, paddingHorizontal: 4, paddingVertical: 1, borderRadius: 999, borderWidth: 1, overflow: 'hidden' },
-  badgePurple: { backgroundColor: '#faf5ff', color: '#9333ea', borderColor: '#f3e8ff' },
+  badgePurple: { backgroundColor: '#f1f6fd', color: '#0b4aa2', borderColor: '#cfdcf0' },
   badgeOrange: { backgroundColor: '#fff7ed', color: '#ea580c', borderColor: '#ffedd5' },
   badgeRed: { backgroundColor: '#fef2f2', color: '#ef4444', borderColor: '#fee2e2' },
 
@@ -315,9 +320,9 @@ const s = StyleSheet.create({
   yearLabel: { fontSize: 10, fontFamily: fonts.bold, color: '#6b7280' },
   pill: {
     flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999,
-    backgroundColor: 'rgba(168,85,247,0.1)', borderWidth: 1, borderColor: 'rgba(168,85,247,0.35)',
+    backgroundColor: 'rgba(11,74,162,0.1)', borderWidth: 1, borderColor: 'rgba(11,74,162,0.35)',
   },
-  pillText: { fontSize: 12, fontFamily: fonts.bold, color: '#7c3aed' },
+  pillText: { fontSize: 12, fontFamily: fonts.bold, color: '#0b4aa2' },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.2)', justifyContent: 'center', paddingHorizontal: 48 },
   yearList: { maxHeight: 300, backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: '#f3f4f6', overflow: 'hidden', elevation: 12 },
   yearItem: { paddingHorizontal: 12, paddingVertical: 10 },
@@ -327,7 +332,7 @@ const s = StyleSheet.create({
   rateTitle: { fontSize: 10, lineHeight: 13, fontFamily: fonts.bold, color: '#374151' },
   rateWrap: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 2 },
   rateLabel: { fontSize: 10, fontFamily: fonts.bold, color: '#4b5563' },
-  rateValue: { fontSize: 10, fontFamily: fonts.bold, color: '#9333ea' },
+  rateValue: { fontSize: 10, fontFamily: fonts.bold, color: '#0b4aa2' },
   rateBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   rateRange: { fontSize: 9, color: '#9ca3af', fontFamily: fonts.regular },
 

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { ChevronsUpDown, MoveVertical } from 'lucide-react-native';
 import type { CameraRef } from '@maplibre/maplibre-react-native';
 import { useMapState } from '@/map/MapContext';
 import { PlotMap } from '@/map/PlotMap';
@@ -12,8 +13,14 @@ import { fonts } from '@/lib/fonts';
  * layers, so the same PlotMap component (variant="compare", without those layers) is shown in a clip
  * box above the line. Its camera follows the main map on every frame, so both stay aligned.
  * Touches pass through to the main map, so panning, zooming and the map buttons keep working.
+ * Look: PlotMitra Prototype v2 — blue line, round handle, "Basemap" / "DP layer" labels on the line.
+ * `hideHint`: the base map menu or the Legend is open (the design hides the hint then, for good).
  */
-export function CompareSlider({ top, bottom, showUserLocation }: { top: number; bottom: number; showUserLocation?: boolean }) {
+const BLUE = '#004aad';
+
+export function CompareSlider({ top, bottom, showUserLocation, hideHint }: {
+  top: number; bottom: number; showUserLocation?: boolean; hideHint?: boolean;
+}) {
   const m = useMapState();
   const open = m.tool === 'compare';
   const { height: windowH } = useWindowDimensions();
@@ -23,13 +30,31 @@ export function CompareSlider({ top, bottom, showUserLocation }: { top: number; 
   const [y, setY] = useState(height / 2);
   const cam = useRef<CameraRef>(null);
   const [initial, setInitial] = useState<{ center: [number, number]; zoom: number } | null>(null);
+  // "Drag up/down to compare": 4 s after opening, gone sooner on the first drag or the base map menu / Legend
+  const [hint, setHint] = useState(false);
 
+  // On open, put the line in the middle and start the copy at the main map's position (same render, no extra one)
+  const [wasOpen, setWasOpen] = useState(open);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setY(height / 2);
+      setInitial({ center: m.getCenter(), zoom: m.getZoom() });
+      setHint(true);
+    }
+  }
+  if (hint && (!open || hideHint)) setHint(false);
   useEffect(() => {
-    if (!open) { m.viewSync.current = null; return; }
-    setY(height / 2);
-    setInitial({ center: m.getCenter(), zoom: m.getZoom() });
-    m.viewSync.current = ({ center, zoom, bearing }) => cam.current?.jumpTo({ center, zoom, bearing });
-    return () => { m.viewSync.current = null; };
+    if (!hint) return;
+    const t = setTimeout(() => setHint(false), 4000);
+    return () => clearTimeout(t);
+  }, [hint]);
+
+  // While open, the copy follows the main map on every camera frame
+  useEffect(() => {
+    if (!open) { m.setViewSync(null); return; }
+    m.setViewSync(({ center, zoom, bearing }) => cam.current?.jumpTo({ center, zoom, bearing }));
+    return () => { m.setViewSync(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -59,55 +84,51 @@ export function CompareSlider({ top, bottom, showUserLocation }: { top: number; 
         <View style={[s.copy, { height }]}>{copy}</View>
       </View>
 
-      {/* web MobileCompareSlider: thin line with a ▲▼ handle in the middle */}
-      <View pointerEvents="none" style={[s.line, { top: y - 0.75 }]} />
+      {/* Blue line with a round handle in the middle; "Basemap" above it, "DP layer" below it (design) */}
+      <View pointerEvents="none" style={[s.line, { top: y - 1 }]} />
+      <View pointerEvents="none" style={[s.label, s.labelTop, { top: y - 26 }]}><Text style={s.labelTopText}>Basemap</Text></View>
+      <View pointerEvents="none" style={[s.label, s.labelBottom, { top: y + 8 }]}><Text style={s.labelBottomText}>DP layer</Text></View>
       <View
-        style={[s.handle, { top: y - 20 }]}
+        style={[s.handle, { top: y - 18 }]}
         hitSlop={16}
         onStartShouldSetResponder={() => true}
         onMoveShouldSetResponder={() => true}
         onResponderTerminationRequest={() => false}
+        onResponderGrant={() => setHint(false)}
         onResponderMove={(e) => setY(clamp(e.nativeEvent.pageY))}
       >
-        <Text style={s.arrow}>▲</Text>
-        <Text style={s.arrow}>▼</Text>
+        <ChevronsUpDown size={18} color={BLUE} strokeWidth={2.4} />
       </View>
-      <HintBadge top={top + 24} />
+      {hint && (
+        <View pointerEvents="none" style={[s.hintWrap, { top: top + 24 }]}>
+          <View style={s.hint}>
+            <MoveVertical size={12} color={BLUE} strokeWidth={2.6} />
+            <Text style={s.hintText}>Drag up/down to compare</Text>
+          </View>
+        </View>
+      )}
     </>
-  );
-}
-
-/** "↕️ Drag up/down to compare" for the first 4 seconds */
-function HintBadge({ top }: { top: number }) {
-  const [show, setShow] = useState(true);
-  const [bob] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    const t = setTimeout(() => setShow(false), 4000);
-    const loop = Animated.loop(Animated.timing(bob, { toValue: 1, duration: 1000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }));
-    loop.start();
-    return () => { clearTimeout(t); loop.stop(); };
-  }, [bob]);
-  if (!show) return null;
-  return (
-    <View pointerEvents="none" style={[s.hintWrap, { top }]}>
-      <View style={s.hint}>
-        <Animated.Text style={{ fontSize: 16, transform: [{ translateY: bob.interpolate({ inputRange: [0, 0.5, 1], outputRange: [-3, 3, -3] }) }] }}>↕️</Animated.Text>
-        <Text style={s.hintText}>Drag up/down to compare</Text>
-      </View>
-    </View>
   );
 }
 
 const s = StyleSheet.create({
   clip: { position: 'absolute', top: 0, left: 0, right: 0, overflow: 'hidden', zIndex: 20 },
   copy: { position: 'absolute', top: 0, left: 0, right: 0 },
-  line: { position: 'absolute', left: 0, right: 0, height: 1.5, backgroundColor: 'rgba(31,41,55,0.6)', zIndex: 21 },
-  handle: { position: 'absolute', left: '50%', marginLeft: -12, width: 24, height: 40, alignItems: 'center', justifyContent: 'center', zIndex: 22 },
-  arrow: { fontSize: 18, lineHeight: 17, color: '#1f2937' },
+  line: { position: 'absolute', left: 0, right: 0, height: 2, backgroundColor: BLUE, zIndex: 21 },
+  handle: {
+    position: 'absolute', left: '50%', marginLeft: -18, width: 36, height: 36, borderRadius: 18, zIndex: 22, elevation: 6,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff', borderWidth: 2, borderColor: BLUE,
+    shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 4, shadowOffset: { width: 0, height: 2 },
+  },
+  label: { position: 'absolute', left: 10, zIndex: 22, elevation: 5, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 },
+  labelTop: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#e6e9ee' },
+  labelBottom: { backgroundColor: BLUE },
+  labelTopText: { fontSize: 11, fontFamily: fonts.bold, color: '#14181f' },
+  labelBottomText: { fontSize: 11, fontFamily: fonts.bold, color: '#fff' },
   hintWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 50, elevation: 12 },
   hint: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#f9a8d4',
-    paddingHorizontal: 12, paddingVertical: 6, elevation: 10, shadowColor: '#ec4899', shadowOpacity: 0.3, shadowRadius: 12, shadowOffset: { width: 0, height: 6 },
+    flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: '#fff', borderRadius: 999, borderWidth: 1, borderColor: '#cfdcf0',
+    paddingHorizontal: 12, paddingVertical: 6, elevation: 6, shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 8, shadowOffset: { width: 0, height: 3 },
   },
-  hintText: { fontSize: 11, fontFamily: fonts.bold, color: '#db2777' },
+  hintText: { fontSize: 11, fontFamily: fonts.bold, color: BLUE },
 });
