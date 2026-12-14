@@ -18,7 +18,6 @@ const POS = {
   bookmark: 208, // 13rem
   chat: 144,     // bottom 9rem
   zoom: 84,      // top left, 24px below the 48px search bar (which starts 12px from the top) (user's choice, 2026-12-11)
-  zoomSat: 129,  // while Satellite is open: 24px below its date bar (top 64, about 41px tall)
 };
 
 /** The Land Assistant chat button stays in the code but is not shown */
@@ -166,9 +165,9 @@ export function MapControls({ top, bottom, hideZoom, onChat, onToolToggle, onSat
       )}
 
       {/* Zoom +/- (MapLibre NavigationControl look): top left below the search bar (user's choice, 2026-12-11).
-          Hidden while search results show; below the date bar while Satellite is open. */}
+          Hidden while search results show. (The Satellite card is at the bottom now, so they no longer move.) */}
       {!hideZoom && (
-      <View style={[s.zoom, { top: top + (m.tool === 'satellite' ? POS.zoomSat : POS.zoom) }]}>
+      <View style={[s.zoom, { top: top + POS.zoom }]}>
         <Pressable onPress={() => zoomBy(1)} accessibilityLabel="Zoom in" style={({ pressed }) => [s.zoomBtn, pressed && s.zoomPressed]}>
           <Plus size={20} color="#333" strokeWidth={2.5} />
         </Pressable>

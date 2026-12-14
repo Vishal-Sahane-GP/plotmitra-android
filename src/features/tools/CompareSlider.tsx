@@ -23,6 +23,10 @@ export function CompareSlider({ top, bottom, showUserLocation, hideHint }: {
 }) {
   const m = useMapState();
   const open = m.tool === 'compare';
+  // DP or RP on: something to compare. Plot zoom: those layers are drawn (minzoom 15). Below it the split
+  // hides and comes back on zooming in (design); it only switches off when DP and RP are both off.
+  const hasLayers = m.dpVisible || m.visibility.rp;
+  const shown = open && m.atPlotZoom && hasLayers;
   const { height: windowH } = useWindowDimensions();
   // Height of the map area (the copy is full map size, so it lines up with the main map)
   const [areaH, setAreaH] = useState(windowH);
@@ -33,45 +37,43 @@ export function CompareSlider({ top, bottom, showUserLocation, hideHint }: {
   // "Drag up/down to compare": 4 s after opening, gone sooner on the first drag or the base map menu / Legend
   const [hint, setHint] = useState(false);
 
-  // On open, put the line in the middle and start the copy at the main map's position (same render, no extra one)
-  const [wasOpen, setWasOpen] = useState(open);
-  if (open !== wasOpen) {
-    setWasOpen(open);
-    if (open) {
-      setY(height / 2);
-      setInitial({ center: m.getCenter(), zoom: m.getZoom() });
-      setHint(true);
-    }
+  // On open: line in the middle and the hint. Each time the split shows (opened, or zoomed back in):
+  // the copy starts at the main map's position. Same render, no extra one.
+  const [was, setWas] = useState({ open, shown });
+  if (open !== was.open || shown !== was.shown) {
+    setWas({ open, shown });
+    if (open && !was.open) { setY(height / 2); setHint(true); }
+    if (shown && !was.shown) setInitial({ center: m.getCenter(), zoom: m.getZoom() });
+    if (!shown) setInitial(null);
   }
-  if (hint && (!open || hideHint)) setHint(false);
+  if (hint && (!shown || hideHint)) setHint(false);
   useEffect(() => {
     if (!hint) return;
     const t = setTimeout(() => setHint(false), 4000);
     return () => clearTimeout(t);
   }, [hint]);
 
-  // While open, the copy follows the main map on every camera frame
+  // While shown, the copy follows the main map on every camera frame
   useEffect(() => {
-    if (!open) { m.setViewSync(null); return; }
+    if (!shown) { m.setViewSync(null); return; }
     m.setViewSync(({ center, zoom, bearing }) => cam.current?.jumpTo({ center, zoom, bearing }));
     return () => { m.setViewSync(null); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [shown]);
 
-  // The Compare button shows only at zoom >= 15 with DP or RP on (MapControls, like the web). When that
-  // stops being true the button disappears, so close compare too instead of leaving it open with no way out.
-  const available = m.atPlotZoom && (m.dpVisible || m.visibility.rp);
+  // DP and RP both turned off: nothing to compare, so compare switches off (its button is gone too).
+  // Zooming out only hides the split; the button comes back blue and the split returns on zooming in.
   useEffect(() => {
-    if (open && !available) m.setTool('none');
+    if (open && !hasLayers) m.setTool('none');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, available]);
+  }, [open, hasLayers]);
 
   // Built once per opening: dragging only changes the clip box, never re-renders the map copy
   const copy = useMemo(() => initial && (
     <PlotMap variant="compare" compareCameraRef={cam} compareInitialView={initial} showUserLocation={showUserLocation} />
   ), [initial, showUserLocation]);
 
-  if (!open || !initial) return null;
+  if (!shown || !initial) return null;
   const clamp = (v: number) => Math.max(top + 5, Math.min(height - bottom - 20, v));
 
   return (

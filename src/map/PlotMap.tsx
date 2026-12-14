@@ -243,6 +243,8 @@ export function PlotMap({ showUserLocation, variant = 'main', compareCameraRef, 
       onDidFinishLoadingMap={main ? ready : undefined}
       // Only while not ready (after a resume): not on every frame in normal use
       onDidFinishRenderingFrame={main && !m.mapReady ? ready : undefined}
+      // Satellite history: "Loading imagery…" until a frame is drawn with all the new tiles
+      onDidFinishRenderingFrameFully={main && m.waybackRelease && m.waybackDrawn !== m.waybackRelease ? m.markFrameDrawn : undefined}
       // Android: the default GLSurfaceView draws in its own window layer — it ignores the compare clip
       // box (overflow: hidden) and ends up behind the main map. A TextureView clips and stacks like any view.
       androidView={main ? 'surface' : 'texture'}

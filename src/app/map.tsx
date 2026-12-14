@@ -3,7 +3,7 @@ import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/auth/AuthContext';
-import { events, type CheckArea } from '@/lib/events';
+import { events, type CheckArea, type PlanPick } from '@/lib/events';
 import { useToast } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
 import { saveUserLocation } from '@/lib/userLocation';
@@ -21,13 +21,15 @@ import { CompareSlider } from '@/features/tools/CompareSlider';
 import { Legend } from '@/features/tools/Legend';
 import { DownloadPanel } from '@/features/download/DownloadPanel';
 import { LandInsightsSheet } from '@/features/insights/LandInsightsSheet';
-import { ClassicBookmarksSheet, ClassicDpSheet } from '@/features/classic/ClassicSheets';
+import { ClassicBookmarksSheet } from '@/features/classic/ClassicSheets';
+import { MapLayersSheet } from '@/features/layers/MapLayersSheet';
 import { AccountPage } from '@/features/account/AccountPage';
 import { ChatSheet } from '@/features/chat/ChatSheet';
 import { PaymentModal } from '@/features/payment/PaymentModal';
 import { FeedbackModal, FeedbackPrompt } from '@/features/feedback/Feedback';
 import { MapGuide } from '@/features/guide/MapGuide';
 import { ReportStatusCard } from '@/features/plot/ReportStatusCard';
+import { useReportJob } from '@/features/plot/reportJob';
 import { PEEK_GAP, PlotPeekCard } from '@/features/plot/PlotPeekCard';
 import { TermsConsentCard } from '@/features/consent/TermsConsentCard';
 import { acceptConsent, flushConsent, getConsent } from '@/lib/consentApi';
@@ -61,6 +63,7 @@ export default function MapScreen() {
   // Base map menu (MapControls): only so Compare can hide its hint while the menu is open
   const [basemapOpen, setBasemapOpen] = useState(false);
   const [payment, setPayment] = useState(false);
+  const [paymentPick, setPaymentPick] = useState<PlanPick>('pro');
   const [showUser, setShowUser] = useState(false);
   // Search results showing below the search bar (the zoom +/- box hides meanwhile)
   const [searchDrop, setSearchDrop] = useState(false);
@@ -87,8 +90,14 @@ export default function MapScreen() {
 
   // ── Global requests from any panel ───────────────────────────────────────
   const openLogin = useCallback(() => router.push('/login'), []);
+  // Profile button while logged out: the Account page opens once login finishes
+  const openLoginForAccount = useCallback(() => router.push('/login?next=account'), []);
   useEffect(() => events.openLogin.on(openLogin), [openLogin]);
-  useEffect(() => events.openPayment.on(() => (isLoggedIn ? setPayment(true) : openLogin())), [isLoggedIn, openLogin]);
+  useEffect(() => events.openPayment.on((pick) => {
+    if (!isLoggedIn) { openLogin(); return; }
+    setPaymentPick(pick || 'pro');
+    setPayment(true);
+  }), [isLoggedIn, openLogin]);
 
   // Pro users start with the restriction overlays switched on (plotmitrafront dp.jsx, after /auth/me)
   const isProUser = user?.plan_name === 'Pro';
@@ -131,7 +140,9 @@ export default function MapScreen() {
   // Plot card: logged in, a plot with a gut, nothing else open over the map
   const downloadOpen = m.tool === 'download';
   const peekAllowed = isLoggedIn && !pdf && !chat && !dpSheet && !account && !saved && !guide && m.tool === 'none';
-  const peekOpen = peekAllowed && !!m.selectedParcel?.gut;
+  // Design: the report card takes the plot card's place while it shows; the plot card comes back after
+  const reportIdle = useReportJob().status === 'idle';
+  const peekOpen = peekAllowed && !!m.selectedParcel?.gut && reportIdle;
   const [lastParcel, setLastParcel] = useState<typeof m.selectedParcel>(null);
   // A tap on empty map (no gut) while the plot card shows: closes the card (the effect below unselects)
   const [dropParcel, setDropParcel] = useState<typeof m.selectedParcel>(null);
@@ -141,11 +152,16 @@ export default function MapScreen() {
       setDropParcel(m.selectedParcel);
     } else if (m.selectedParcel && !chat) {
       setDpSheet(false); setLegend(false);
-      // No plot card for these, so Land Insights opens as before: logged out (its login screen),
-      // or a tap with no gut under it (zone / authority of that point)
-      if (!isLoggedIn || !m.selectedParcel.gut) setPdf(true);
+      // No plot card for these, so Land Insights opens as before: a tap with no gut under it (zone /
+      // authority of that point), or logged out without a gut. Logged out on a plot: login (effect below).
+      if (!m.selectedParcel.gut) setPdf(true);
     }
   }
+  // Logged out, a plot tapped: the login popup opens (design); after login the plot card shows for it
+  useEffect(() => {
+    if (!isLoggedIn && m.selectedParcel?.gut && !chat) openLogin();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [m.selectedParcel]);
   const { setSelectedParcel } = m;
   useEffect(() => {
     if (dropParcel && m.selectedParcel === dropParcel) setSelectedParcel(null);
@@ -171,6 +187,16 @@ export default function MapScreen() {
   useEffect(() => events.checkArea.on((area) => {
     m.setTool('none'); m.setSelectedParcel(null); setLegend(false);
     setCheckArea(area); setPdf(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), []);
+  // Login finished (design): "Logged in as +91 …", then the Account page when login came from the profile button
+  useEffect(() => events.loggedIn.on(({ mobile, account: toAccount }) => {
+    toast.show(`Logged in as +91 ${mobile.slice(0, 5)} ${mobile.slice(5)}`);
+    if (toAccount) {
+      setPdf(false); setSaved(false); setChat(false); setDpSheet(false);
+      closeAll();
+      setAccount(true);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
   // ✕ or a swipe down on the plot card
@@ -210,8 +236,10 @@ export default function MapScreen() {
   // (Tools that take taps — measure, slope, draw, download-from-map — claim them via claimPress first.)
   const { setBlockParcelTap } = m;
   useEffect(() => {
-    setBlockParcelTap(dpSheet || account || (pdf && !m.selectedParcel) || m.tool === 'download');
-  }, [dpSheet, account, pdf, m.selectedParcel, m.tool, setBlockParcelTap]);
+    // Legend open: a map tap only closes it (design), it doesn't pick a plot
+    setBlockParcelTap(dpSheet || account || legend || (pdf && !m.selectedParcel) || m.tool === 'download');
+  }, [dpSheet, account, legend, pdf, m.selectedParcel, m.tool, setBlockParcelTap]);
+  useEffect(() => events.mapTap.on(() => setLegend(false)), []);
 
   // Any sheet opening closes the keyboard, so it never sits under or beside a sheet
   useEffect(() => {
@@ -221,6 +249,10 @@ export default function MapScreen() {
   const toggleTool = (t: Tool) => {
     if (m.tool === t) { m.setTool('none'); return; }
     setPdf(false); setDpSheet(false);
+    // Measure keeps the selected plot's boundary for "Use this plot's boundary" (the selection is cleared next)
+    if (t === 'measure' && m.selectedShape?.ring) {
+      events.measurePlot.emit({ ring: m.selectedShape.ring, label: m.selectedParcel?.gut ? `Gut ${m.selectedParcel.gut}` : 'this plot' });
+    }
     m.setSelectedParcel(null);
     setLegend(false);
     m.setTool(t);
@@ -255,6 +287,7 @@ export default function MapScreen() {
     if (downloadOpen) return;
     if (!isLoggedIn) { openLogin(); return; }
     setAccount(false);
+    setPaymentPick('pro');
     setPayment(true);
   };
 
@@ -265,7 +298,7 @@ export default function MapScreen() {
   };
 
   const toggleAccount = () => {
-    if (!isLoggedIn) { openLogin(); return; }
+    if (!isLoggedIn) { openLoginForAccount(); return; }
     if (account) { setAccount(false); return; }
     setPdf(false); setSaved(false); setChat(false); setDpSheet(false);
     closeAll();
@@ -377,7 +410,13 @@ export default function MapScreen() {
       <CompareSlider top={searchTop + 56} bottom={navH} showUserLocation={showUser} hideHint={legend || basemapOpen} />
 
       <View style={[s.search, { top: searchTop }]}>
-        <PlacesSearch onMenu={toggleAccount} onSelect={(p) => { setDpSheet(false); m.goToPlace(p); }} onGut={openGut}
+        <PlacesSearch onMenu={toggleAccount} onGut={openGut}
+          onSelect={(p) => {
+            setDpSheet(false); m.goToPlace(p);
+            if (!p.isCoordinate) toast.show(`Flying to ${p.name}`);
+          }}
+          // Design: tapping the box closes the open panels (tools stay, so a measurement isn't lost)
+          onFocusBox={() => { setPdf(false); setDpSheet(false); setLegend(false); setSaved(false); }}
           // ✕ in the search bar also removes the searched place's card (not the Download panel's purple pin)
           onClear={() => { if (m.searchMarker && !m.searchMarker.pin) m.setSearchMarker(null); }}
           onDropChange={setSearchDrop} />
@@ -408,7 +447,8 @@ export default function MapScreen() {
 
       {!guide && <NavBar active={activeTab} onTab={onTab} onPremium={onPremium} bottomInset={insets.bottom} />}
 
-      <ClassicDpSheet visible={dpSheet} onClose={() => setDpSheet(false)} />
+      {/* "Map layers" (DP Layers tab); Show legend closes it and opens the Legend */}
+      <MapLayersSheet visible={dpSheet} onClose={() => setDpSheet(false)} onShowLegend={() => { setDpSheet(false); setLegend(true); }} />
       <ChatSheet visible={chat} parcel={m.selectedParcel} onClose={() => { setChat(false); m.setSelectedParcel(null); }} />
       {/* ☰ → Account page (with My Properties); Saved plots / bookmark button → "My Bookmarks" sheet */}
       <AccountPage visible={account} savedOpen={saved} onClose={() => setAccount(false)} onOpenSaved={() => setSaved(true)} />
@@ -420,7 +460,8 @@ export default function MapScreen() {
       <ReportStatusCard bottom={peekOpen && peekH ? peekBottom + peekH + 10 : navH + 10} docked={pdf} />
       <FeedbackPrompt />
       <MapGuide visible={guide} onClose={() => setGuide(false)} blurTarget={blurTarget} />
-      <PaymentModal visible={payment} onClose={() => setPayment(false)} />
+      <PaymentModal visible={payment} initialPlan={paymentPick} onClose={() => setPayment(false)}
+        onPaid={(name) => toast.show(`🎉 Payment successful! Welcome to ${name}!`)} />
       <FeedbackModal />
       {/* Topmost: one-time Terms acceptance for already-logged-in users */}
       <TermsConsentCard visible={consent.open} initialMarketing={consent.marketing} onAccept={acceptTerms} />

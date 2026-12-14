@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Calculator, ChevronDown, Lock } from 'lucide-react-native';
 import { fonts } from '@/lib/fonts';
@@ -211,6 +211,7 @@ export function RatesPanel({ years, year, onYear, data, loading, error, picked, 
             })}
           </View>
         )}
+        {/* Only village-wide rates get a label; gut-level rates show none (design screenshots) */}
         {villageLevel && <Text style={s.level}>VILLAGE-LEVEL RATES</Text>}
         {tab?.groups.map((g, gi) => (
           <View key={gi} style={{ gap: 6 }}>
@@ -273,10 +274,14 @@ export function RatesPanel({ years, year, onYear, data, loading, error, picked, 
 const SHOWN = 3;
 
 /** Numbered owners with "0.21 ha · Hissa 1/A · Khata 412" tags; first 3, then "+N more owner" */
-export function OwnersList({ info, onUpgrade }: { info: ParcelInfo | null; onUpgrade?: () => void }) {
+/** `onLocked`: the server answered that the plan doesn't include owners (the card then shows Locked · BASIC) */
+export function OwnersList({ info, onUpgrade, onLocked }: { info: ParcelInfo | null; onUpgrade?: () => void; onLocked?: () => void }) {
   const key = ownersKey(info);
   const { data, error, loading } = useCachedRequest<any>(key, () => fetchOwners(info!));
   const [all, setAll] = useState(false);
+  const locked = !!error && isLockError(error);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (locked) onLocked?.(); }, [locked]);
   if (!key) return <Note>No data available</Note>;
   if (loading) return <Loading text="Fetching land records…" />;
   if (error) return isLockError(error) ? <LockedBox error={error} what="owner info" onUpgrade={onUpgrade} /> : <Note>No owner records found</Note>;

@@ -16,7 +16,9 @@ export type ReportPlot = { key: string; label: string; gut: string | null; villa
 
 export type ReportState =
   | { status: 'idle' }
-  | { status: 'running'; key: string; label: string; slow: boolean }
+  /** step: 0 Fetching records · 1 Building PDF · 2 Saving (design). The server does 0 and 1 in one request,
+   *  so 0 → 1 is timed (STEP_MS); 2 starts when the PDF has arrived. */
+  | { status: 'running'; key: string; label: string; slow: boolean; step: 0 | 1 | 2 }
   /** PDF is ready but no save folder is chosen yet (first time, or the folder is gone): the card explains, then opens the picker */
   | { status: 'needFolder'; label: string; fileName: string; cache: File; bytes: Uint8Array; picking: boolean }
   /** savedIn: readable folder name ("Download/PlotMitra"), null when kept only in the app */
@@ -25,6 +27,8 @@ export type ReportState =
 
 /** After this long the card says it is taking longer than usual (Keep waiting / Cancel) */
 const SLOW_MS = 60_000;
+/** "Fetching records" → "Building PDF" after this long */
+const STEP_MS = 4_000;
 const PDF = 'application/pdf';
 
 let state: ReportState = { status: 'idle' };
@@ -33,19 +37,27 @@ const set = (next: ReportState) => { state = next; listeners.forEach((l) => l())
 
 let current: AbortController | null = null;
 let slowTimer: ReturnType<typeof setTimeout> | undefined;
+let stepTimer: ReturnType<typeof setTimeout> | undefined;
 
 const finish = (label: string, fileName: string, cache: File, saved: SavedFile | null) =>
   set({ status: 'done', label, fileName, cache, saved: saved?.file ?? null, savedIn: saved?.folder ?? null });
 
-async function start(plot: ReportPlot) {
+/** `pro`: the user has an active Pro plan. Reports are a Pro feature (design): without it the
+ *  "Reports need the Pro plan" card shows at once, without asking the server. */
+async function start(plot: ReportPlot, pro: boolean) {
   if (state.status === 'running' || state.status === 'needFolder') return;
+  if (!pro) { set({ status: 'error', label: plot.label, code: 'REQUIRES_PLAN', plot }); return; }
   const ctrl = new AbortController();
   current = ctrl;
-  set({ status: 'running', key: plot.key, label: plot.label, slow: false });
+  set({ status: 'running', key: plot.key, label: plot.label, slow: false, step: 0 });
   clearTimeout(slowTimer);
+  clearTimeout(stepTimer);
   slowTimer = setTimeout(() => {
     if (current === ctrl && state.status === 'running') set({ ...state, slow: true });
   }, SLOW_MS);
+  stepTimer = setTimeout(() => {
+    if (current === ctrl && state.status === 'running' && state.step === 0) set({ ...state, step: 1 });
+  }, STEP_MS);
 
   try {
     const t = FILE_TYPES.pdf;
@@ -53,6 +65,10 @@ async function start(plot: ReportPlot) {
       { gut_number: plot.gut, village: plot.village, taluka: plot.taluka, district: plot.district, ...t.extraBody },
       ctrl.signal);
     if (current !== ctrl) return;
+    clearTimeout(stepTimer);
+    // `state` changed while awaiting (TypeScript still narrows it from the check at the top)
+    const now = state as ReportState;
+    if (now.status === 'running') set({ ...now, step: 2 });
     // Same name as the Download panel's PDF
     const name = `Gut_${plot.gut}_${plot.village}_${plot.taluka}.pdf`;
     const cache = await writeCacheFile(bytes, name);
@@ -65,7 +81,7 @@ async function start(plot: ReportPlot) {
     const code = errorCode(e);
     set({ status: 'error', label: plot.label, code: isLockError(code) ? code : 'DOWNLOAD_FAILED', plot });
   } finally {
-    if (current === ctrl) { current = null; clearTimeout(slowTimer); }
+    if (current === ctrl) { current = null; clearTimeout(slowTimer); clearTimeout(stepTimer); }
   }
 }
 
@@ -77,13 +93,15 @@ export const reportJob = {
     current?.abort();
     current = null;
     clearTimeout(slowTimer);
+    clearTimeout(stepTimer);
     set({ status: 'idle' });
   },
   keepWaiting() {
     if (state.status === 'running') set({ ...state, slow: false });
   },
   retry() {
-    if (state.status === 'error') { const { plot } = state; set({ status: 'idle' }); start(plot); }
+    // Only for DOWNLOAD_FAILED (locked cards show Upgrade instead), so the user had Pro when it started
+    if (state.status === 'error') { const { plot } = state; set({ status: 'idle' }); start(plot, true); }
   },
   /** "Choose folder" on the note: Android's picker, then save there (cancelled picker → kept in the app) */
   async chooseFolder() {

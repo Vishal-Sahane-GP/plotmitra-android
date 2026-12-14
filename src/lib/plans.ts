@@ -84,3 +84,6 @@ export const isPlanActive = (p: UserProfile | null | undefined) =>
   !!p && p.tier !== 0 && !!p.expires_at && new Date(p.expires_at) > new Date();
 
 export const isPro = (p: UserProfile | null | undefined) => p?.plan_name === 'Pro';
+
+/** Pro plan that has not expired: unlocks Downloads, reports and the Restrictions layers */
+export const isActivePro = (p: UserProfile | null | undefined) => isPlanActive(p) && isPro(p);

@@ -3,8 +3,10 @@ import { AccessibilityInfo, Animated, Easing, Image, Pressable, StyleSheet, Text
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/auth/AuthContext';
+import { useToast } from '@/components/ui';
 import { BRAND_BLUE, BRAND_RED, TEXT_DARK } from '@/lib/config';
 import { fonts } from '@/lib/fonts';
+import { takeLoggedOutNote } from '@/lib/events';
 import { useSplashLeft } from '@/lib/splashState';
 
 // Pin layers fill their box; without explicit size Android draws them at their pixel size
@@ -50,6 +52,13 @@ export default function Welcome() {
   const insets = useSafeAreaInsets();
   const { dismissWelcome } = useAuth();
   const fade = useFadeIn();
+  // After Logout on the Account page (design): "Logged out" for 2s
+  const toast = useToast();
+  const [loggedOut] = useState(takeLoggedOutNote);
+  useEffect(() => {
+    if (loggedOut) toast.show('Logged out');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loggedOut]);
 
   const explore = () => {
     dismissWelcome();
@@ -87,6 +96,7 @@ export default function Welcome() {
           <Text style={styles.buttonText}>Explore the map</Text>
         </Pressable>
       </Animated.View>
+      {toast.node}
     </View>
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useState, type ComponentRef, type RefObject } from 'react';
 import { AccessibilityInfo, Animated, AppState, Easing, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { BlurView } from 'expo-blur';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
-import { usePresence } from '@/components/ui';
+import { useBackClose, usePresence } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
 
 // plotmitrafront MapGuideTooltip.jsx: "Zoom in to explore" card with a pinch animation and a Next button
@@ -35,6 +35,8 @@ const loop = (v: Animated.Value, ms: number, delay = 0, ease = Easing.inOut(Easi
 /** blurTarget: ref of the BlurTargetView around the map screen (Android blurs only what is inside it) */
 export function MapGuide({ visible, onClose, blurTarget }: { visible: boolean; onClose: () => void; blurTarget: RefObject<ComponentRef<typeof View> | null> }) {
   const { mounted, anim } = usePresence(visible);
+  // Android back closes the guide, like Next (design: closeGuide)
+  useBackClose(visible, onClose);
   const [pinch] = useState(() => new Animated.Value(0));
   // Glowing ring around the hand: 0 → 1 → 0 every 1.6s until Next (user's choice, 2026-12-11; was two fading ripples)
   const [glow] = useState(() => new Animated.Value(0));

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import type { CameraRef, MapRef } from '@maplibre/maplibre-react-native';
-import { area as turfArea, featureCollection, union as turfUnion } from '@turf/turf';
+import { area as turfArea, featureCollection, polygon as turfPolygon, simplify as turfSimplify, union as turfUnion } from '@turf/turf';
 import type { Parcel, PlaceSelection } from '@/lib/types';
 import { analytics } from '@/lib/analytics';
 import { getRestoredSession, isSessionFresh, updateSession } from '@/lib/session';
@@ -52,7 +52,27 @@ export const plotFilter = (p: HighlightPlot) => ['all',
  * measured from the outline in the map's plot tiles (pieces joined across tiles). Approximate: only the
  * part on screen is measured (user's choice, 2026-12-11). null while not found yet.
  */
-export type SelectedShape = { key: Parcel; plot: HighlightPlot; areaM2: number | null };
+/** ring: the plot's outer boundary corners (lng/lat, not closed, at most RING_MAX), for Measure's "Use this plot's boundary" */
+export type SelectedShape = { key: Parcel; plot: HighlightPlot; areaM2: number | null; ring?: [number, number][] | null };
+
+const RING_MAX = 16;
+/** Outer ring of the biggest polygon, simplified until it has at most RING_MAX corners (side labels stay readable) */
+function outerRing(geom: GeoJSON.Polygon | GeoJSON.MultiPolygon): [number, number][] | null {
+  const polys = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates;
+  let best: GeoJSON.Position[] | null = null; let bestA = 0;
+  for (const p of polys) {
+    if (!p[0] || p[0].length < 4) continue;
+    const a = turfArea(turfPolygon([p[0]]));
+    if (a > bestA) { bestA = a; best = p[0]; }
+  }
+  if (!best) return null;
+  let ring = best;
+  for (let tol = 0.000005; ring.length - 1 > RING_MAX && tol < 0.01; tol *= 2) {
+    ring = turfSimplify(turfPolygon([best]), { tolerance: tol, highQuality: true }).geometry.coordinates[0];
+  }
+  const pts = ring.slice(0, -1).map((c) => [c[0], c[1]] as [number, number]);
+  return pts.length >= 3 ? pts : null;
+}
 
 type MapFeature = Awaited<ReturnType<MapRef['queryRenderedFeatures']>>[number];
 
@@ -115,6 +135,10 @@ type MapState = {
   setHighlightPlot: (p: HighlightPlot | null) => void;
   waybackRelease: string | null;
   setWaybackRelease: (r: string | null) => void;
+  /** The release the map has finished drawing (all tiles in); differs from waybackRelease while loading */
+  waybackDrawn: string | null;
+  /** Main map: a frame was fully drawn (MapLibre onDidFinishRenderingFrameFully) */
+  markFrameDrawn: () => void;
 
   flyTo: (center: [number, number], zoom?: number, duration?: number) => void;
   fitBounds: (sw: [number, number], ne: [number, number]) => void;
@@ -167,7 +191,19 @@ export function MapProvider({ children }: { children: ReactNode }) {
   const [overlays, setOverlays_] = useState<Record<string, ToolOverlay | null>>({});
   const [searchMarker, setSearchMarker] = useState<SearchMarker | null>(null);
   const [highlightPlot, setHighlightPlot] = useState<HighlightPlot | null>(null);
-  const [waybackRelease, setWaybackRelease] = useState<string | null>(null);
+  const [waybackRelease, setWaybackReleaseState] = useState<string | null>(null);
+  const [waybackDrawn, setWaybackDrawn] = useState<string | null>(null);
+  // A fully drawn frame right after the change can still be the old imagery (the new source isn't
+  // added natively yet), so frames in the first moment after a change don't count
+  const waybackSince = useRef({ release: null as string | null, at: 0 });
+  const setWaybackRelease = useCallback((r: string | null) => {
+    waybackSince.current = { release: r, at: Date.now() };
+    setWaybackReleaseState(r);
+  }, []);
+  const markFrameDrawn = useCallback(() => {
+    const w = waybackSince.current;
+    if (Date.now() - w.at > 300) setWaybackDrawn(w.release);
+  }, []);
 
   // ── Native map readiness (see MapState.mapReady) ──
   // readyRef: checked by every native call. mapGen: goes up whenever the map stops being ready, so a call
@@ -414,15 +450,18 @@ export function MapProvider({ children }: { children: ReactNode }) {
       if (!alive) return;
       const polys = (pieces?.length ? pieces : [hit]).filter((f) => f.geometry?.type === 'Polygon' || f.geometry?.type === 'MultiPolygon');
       let areaM2: number | null = null;
+      let ring: [number, number][] | null = null;
       try {
         const whole = polys.length > 1
           ? turfUnion(featureCollection(polys as GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>[]))
           : polys[0];
         areaM2 = whole ? turfArea(whole) : null;
+        // Its own try: a failed boundary must not lose the area
+        try { ring = whole ? outerRing(whole.geometry as GeoJSON.Polygon | GeoJSON.MultiPolygon) : null; } catch { ring = null; }
       } catch {
         areaM2 = null;
       }
-      if (alive) setShape({ key: p, plot, areaM2: areaM2 && areaM2 > 0 ? areaM2 : null });
+      if (alive) setShape({ key: p, plot, areaM2: areaM2 && areaM2 > 0 ? areaM2 : null, ring });
     };
     find(3);
     return () => { alive = false; if (timer) clearTimeout(timer); };
@@ -435,10 +474,10 @@ export function MapProvider({ children }: { children: ReactNode }) {
     basemap, setBasemap, visibility, setLayer, setOverlays, dpVisible, setDpVisible, opacity, setOpacity,
     tool, setTool, claimPress, pressHandler, blockParcelTap, setBlockParcelTap, viewSync, setViewSync,
     selectedParcel, setSelectedParcel, selectedShape,
-    overlays, setOverlay, searchMarker, setSearchMarker, highlightPlot, setHighlightPlot, waybackRelease, setWaybackRelease,
+    overlays, setOverlay, searchMarker, setSearchMarker, highlightPlot, setHighlightPlot, waybackRelease, setWaybackRelease, waybackDrawn, markFrameDrawn,
     flyTo, fitBounds, getZoom, goToPlace, parcelAt, project, unproject, queryAt,
   }), [mapReady, isMapReady, markMapReady, releaseMap, setCamera, getCenter, atPlotZoom, basemap, setBasemap, visibility, setLayer, setOverlays, dpVisible, setDpVisible, opacity, tool, claimPress, setBlockParcelTap, setViewSync,
-    selectedParcel, selectedShape, overlays, setOverlay, searchMarker, highlightPlot, waybackRelease, flyTo, fitBounds, getZoom, goToPlace, parcelAt, project, unproject, queryAt]);
+    selectedParcel, selectedShape, overlays, setOverlay, searchMarker, highlightPlot, waybackRelease, waybackDrawn, setWaybackRelease, markFrameDrawn, flyTo, fitBounds, getZoom, goToPlace, parcelAt, project, unproject, queryAt]);
 
   return (
     <Ctx.Provider value={value}>

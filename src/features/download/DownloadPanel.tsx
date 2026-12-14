@@ -1,28 +1,34 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-// ChevronDown is only used by the "Select Dropdown" mode (off): add it back here when turning it on
-import { ChevronLeft, ChevronRight, MapPin, MousePointer2, MousePointerClick, X } from 'lucide-react-native';
-import Svg, { Path } from 'react-native-svg';
-import { Handle, Sheet } from '@/components/ui';
+import * as Sharing from 'expo-sharing';
+import { Check, Download, Lock, MousePointer2, X } from 'lucide-react-native';
+import { Sheet, useToast } from '@/components/ui';
 import { LoginGate } from '@/features/insights/LandInsightsSheet';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
-import { errorCode } from '@/lib/planRequest';
+import { hasSaveFolder, mimeOf, pickSaveFolder } from '@/lib/planRequest';
+import { isActivePro } from '@/lib/plans';
 import { useAuth } from '@/auth/AuthContext';
 import { useMapState } from '@/map/MapContext';
-import { downloadPlotFile, FILE_TYPES, type FileKind } from '@/features/plot/usePlotDownload';
+import type { FileKind } from '@/features/plot/usePlotDownload';
+import { downloadJob, finishedText, isRunning, useDownloadJob, type DlPlot, type FileJob } from './downloadJob';
+
+// Download sheet (PlotMitra Prototype v2, Download screens): one sheet, no steps.
+// Select a plot → tick files → "Download N files" → each file Generating / Saved / Failed (Retry)
+// → "Saved to Download/PlotMitra" with Open / Share / Done. Downloads are a Pro feature.
+// The files are made by downloadJob, so they keep generating when the sheet is closed.
 
 const BLUE = '#0b4aa2';
 const MUTED = '#6b7380';
+const GREEN = '#15803d';
 
-const LOOKUP = 'https://plotmitra.geopulsea.com/api/api/features/lookup';
-type Plot = { district: string; taluka: string; village: string; gut: string };
-
-const lookup = async (q: Record<string, string>) => {
-  const res = await fetch(`${LOOKUP}?${new URLSearchParams(q)}`);
-  return res.json();
-};
+/** The three files, in the design's order and words */
+const FILES: { kind: FileKind; title: string; ext: string; desc: string }[] = [
+  { kind: 'pdf', title: 'Plot report', ext: 'PDF', desc: 'Owners, zone, rates & restrictions' },
+  { kind: 'dppdf', title: 'DP map', ext: 'PDF', desc: 'Plot on the development plan, 20 m around' },
+  { kind: 'kml', title: 'Boundary', ext: 'KML', desc: 'Opens in Google Earth & GIS apps' },
+];
 
 /** Center of a (Multi)Polygon's bounding box */
 function bboxCenter(geometry: any): [number, number] | null {
@@ -33,58 +39,85 @@ function bboxCenter(geometry: any): [number, number] | null {
   return [(Math.min(...lngs) + Math.max(...lngs)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2];
 }
 
-/** Mobile panel of the web app: covers the nav bar from the bottom of the screen (fixed bottom-0, max 85% high) */
+const plotLabel = (gut: string | null, village: string | null) => `Gut ${gut}${village ? `, ${village}` : ''}`;
+
+/** Opens a saved file in a viewer app; without one, the share sheet still lets the user send or save it */
+async function openFile(f: Extract<FileJob, { status: 'done' }>) {
+  try {
+    await (f.saved ?? f.cache).preview({ mimeType: mimeOf(f.name), title: f.name });
+  } catch {
+    shareFile(f);
+  }
+}
+const shareFile = (f: Extract<FileJob, { status: 'done' }>) =>
+  Sharing.shareAsync(f.cache.uri, { mimeType: mimeOf(f.name), dialogTitle: f.name }).catch(() => {});
+
 export function DownloadPanel() {
   const m = useMapState();
   const insets = useSafeAreaInsets();
-  const { isLoggedIn } = useAuth();
+  const { isLoggedIn, user } = useAuth();
+  const job = useDownloadJob();
+  const toast = useToast();
   const open = m.tool === 'download';
-  const [mode, setMode] = useState<'map' | 'dropdown'>('map');
-  const [step, setStep] = useState<1 | 2>(1);
-  const [plot, setPlot] = useState<Plot>({ district: '', taluka: '', village: '', gut: '' });
-  // "Select Dropdown" mode is turned off (user's choice, 2026-12-01); its code is kept below in comments.
-  // const [lists, setLists] = useState<{ districts: string[]; talukas: string[]; villages: string[]; guts: string[] }>(
-  //   { districts: [], talukas: [], villages: [], guts: [] });
-  // const [loadingList, setLoadingList] = useState<string | null>(null);
-  const [proceeding, setProceeding] = useState(false);
+  const pro = isActivePro(user);
+  // The plot and files picked before "Download"; once started, the job's own plot and files are shown
+  const [plot, setPlot] = useState<DlPlot | null>(null);
   const [files, setFiles] = useState<FileKind[]>([]);
-  const [downloading, setDownloading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   // A map tap that found no plot (zoomed out too far, or outside the plot boundaries)
   const [missed, setMissed] = useState(false);
-  // Panel height, to place the map label just above it
+  const [asking, setAsking] = useState(false);
+  // Sheet height, to place the map label just above it
   const [sheetH, setSheetH] = useState(0);
 
-  // The panel's own state back to the start
-  const resetPanel = () => {
-    setStep(1); setMode('map'); setPlot({ district: '', taluka: '', village: '', gut: '' });
-    // setLists((l) => ({ ...l, talukas: [], villages: [], guts: [] }));   // "Select Dropdown" (off)
-    setFiles([]); setError(null); setProceeding(false); setDownloading(false); setMissed(false);
-  };
-  // The map: remove the selected plot's highlight and the search marker
-  const clearMap = () => {
-    m.setSearchMarker(null);
-    m.setHighlightPlot(null);
-  };
-  // Back button: both
-  const reset = () => { resetPanel(); clearMap(); };
+  const active = job.status === 'active' ? job : null;
+  const running = !!active && isRunning(active);
+  const shownPlot = active?.plot ?? plot;
 
-  // On close, reset the panel in the same render (no extra render from an effect)
+  const resetPanel = () => { setPlot(null); setFiles([]); setMissed(false); setAsking(false); };
+  // The map: remove the picked plot's outline and the search marker
+  const clearMap = () => { m.setSearchMarker(null); m.setHighlightPlot(null); };
+
+  // Opened: start from the plot that is already selected (plot card / Land Insights), PDF ticked.
+  // Closed: back to an empty sheet. Both in the same render (no extra render from an effect).
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (!open) resetPanel();
+    resetPanel();
+    const p = m.selectedParcel;
+    if (open && job.status === 'idle' && p?.gut && p.village && p.taluka && p.district) {
+      setPlot({ gut: p.gut, village: p.village, taluka: p.taluka, district: p.district, label: plotLabel(p.gut, p.villageEn || p.village) });
+      setFiles(['pdf']);
+    }
   }
-  // On close, clear the map (it belongs to the map screen, so it stays in an effect)
+  // Closed: clear the map; files that are all finished are not shown again next time
   useEffect(() => {
-    if (!open) clearMap();
+    if (open) return;
+    clearMap();
+    if (downloadJob.get().status === 'active' && !isRunning()) downloadJob.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // Select from map: a tap picks the plot (blue outline + dot on the map, "… selected" in the panel);
-  // "Proceed to Export" then opens step 2. Another tap picks another plot. (PlotMitra Prototype v2)
+  // Files that finish while the sheet is closed: a short note instead ("Saved to Download/PlotMitra")
+  const openRef = useRef(open);
+  useEffect(() => { openRef.current = open; }, [open]);
+  const showToast = toast.show;
   useEffect(() => {
-    if (!open || mode !== 'map' || !isLoggedIn || step !== 1) return;
+    let was = isRunning();
+    return downloadJob.subscribe(() => {
+      const now = isRunning();
+      const s = downloadJob.get();
+      if (was && !now && !openRef.current && s.status === 'active') {
+        showToast(finishedText(s), 3000);
+        downloadJob.reset();
+      }
+      was = now;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A tap on the map picks the plot (blue outline + dot), until the files are started
+  useEffect(() => {
+    if (!open || !isLoggedIn || job.status !== 'idle') return;
     return m.claimPress(async ({ point, lngLat }) => {
       const feats = await m.queryAt(point, ['all_features_fill']);
       const f = feats?.[0];
@@ -93,227 +126,213 @@ export function DownloadPanel() {
       const sel = { district: String(p.districts ?? '').trim(), taluka: String(p.talukas ?? '').trim(),
         village: String(p.villages ?? '').trim(), gut: String(p.guts ?? '').trim() };
       if (!sel.district || !sel.taluka || !sel.village || !sel.gut) { setMissed(true); return; }
-      setMissed(false); setPlot(sel); setFiles([]);
+      setMissed(false);
+      setPlot({ ...sel, label: plotLabel(sel.gut, sel.village) });
+      setFiles(['pdf']);
       const c = bboxCenter(f.geometry) ?? lngLat;
       m.flyTo(c, 16, 1200);
       m.setHighlightPlot({ guts: p.guts, villages: p.villages, talukas: p.talukas, districts: p.districts, coord: c });
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, mode, isLoggedIn, step]);
-
-  // ── "Select Dropdown" mode (off): District → Taluka → Village → Gut lists from /features/lookup ──
-  // // Dropdown cascade
-  // useEffect(() => {
-  //   if (!open || !isLoggedIn || mode !== 'dropdown' || lists.districts.length) return;
-  //   setLoadingList('district');
-  //   lookup({}).then((d) => setLists((l) => ({ ...l, districts: d.districts || [] }))).catch(() => {}).finally(() => setLoadingList(null));
-  // }, [open, isLoggedIn, mode, lists.districts.length]);
-  //
-  // const pick = async (level: keyof Plot, value: string) => {
-  //   if (level === 'district') {
-  //     setPlot({ district: value, taluka: '', village: '', gut: '' });
-  //     setLists((l) => ({ ...l, talukas: [], villages: [], guts: [] }));
-  //     setLoadingList('taluka');
-  //     const d = await lookup({ district: value }).catch(() => ({}));
-  //     setLists((l) => ({ ...l, talukas: d.talukas || [] }));
-  //   } else if (level === 'taluka') {
-  //     setPlot((p) => ({ ...p, taluka: value, village: '', gut: '' }));
-  //     setLists((l) => ({ ...l, villages: [], guts: [] }));
-  //     setLoadingList('village');
-  //     const d = await lookup({ district: plot.district, taluka: value }).catch(() => ({}));
-  //     setLists((l) => ({ ...l, villages: d.villages || [] }));
-  //   } else if (level === 'village') {
-  //     setPlot((p) => ({ ...p, village: value, gut: '' }));
-  //     setLists((l) => ({ ...l, guts: [] }));
-  //     setLoadingList('gut');
-  //     const d = await lookup({ district: plot.district, taluka: plot.taluka, village: value }).catch(() => ({}));
-  //     setLists((l) => ({ ...l, guts: (d.guts || []).map(String) }));
-  //   } else {
-  //     setPlot((p) => ({ ...p, gut: value }));
-  //   }
-  //   setLoadingList(null);
-  // };
-
-  const canProceed = !!(plot.district && plot.taluka && plot.village && plot.gut);
-  const proceed = async () => {
-    if (!canProceed) return;
-    // Picked on the map: the map is already there
-    if (mode === 'map') { setStep(2); return; }
-    setProceeding(true);
-    try {
-      const geo = await lookup({ ...plot });
-      const c = bboxCenter(geo?.features?.[0]?.geometry);
-      if (c) {
-        m.flyTo(c, 16, 1800);
-        m.setSearchMarker({ coord: c, color: BLUE, title: `Gut ${plot.gut}`, subtitle: plot.village, pin: true });
-      }
-    } catch { /* still allow export */ }
-    setProceeding(false);
-    setStep(2);
-  };
-
-  const exportAll = async () => {
-    if (!files.length) return;
-    setError(null); setDownloading(true);
-    try {
-      for (const kind of files) await downloadPlotFile(plot, kind);
-    } catch (e) {
-      const code = errorCode(e);
-      setError(code === 'REQUIRES_PLAN' || code === 'FREE_TRIAL_EXPIRED' ? code : 'DOWNLOAD_FAILED');
-    } finally {
-      setDownloading(false);
-    }
-  };
+  }, [open, isLoggedIn, job.status]);
 
   const close = () => m.setTool('none');
   const upgrade = () => events.openPayment.emit();
+  const changePlot = () => { resetPanel(); clearMap(); m.setSelectedParcel(null); };
+  const toggleFile = (k: FileKind) => {
+    if (!pro) { upgrade(); return; }
+    setFiles((f) => (f.includes(k) ? f.filter((x) => x !== k) : [...f, k]));
+  };
 
-  // "Tap a parcel to select it" on the map, above the panel, in both steps (design screenshots)
-  const showMapLabel = open && isLoggedIn && mode === 'map';
+  const startDownload = async () => {
+    if (!pro) { upgrade(); return; }
+    if (!plot || !files.length || asking) return;
+    // First time (or the folder is gone): Android asks once where to save, before anything starts
+    if (!hasSaveFolder()) {
+      setAsking(true);
+      const ok = await pickSaveFolder();
+      setAsking(false);
+      if (!ok) { toast.show('Choose a folder to save the files'); return; }
+    }
+    // Keep the design's order (Plot report, DP map, Boundary)
+    downloadJob.start(plot, FILES.map((f) => f.kind).filter((k) => files.includes(k)));
+  };
+
+  const done = () => { downloadJob.reset(); close(); };
+  // Open / Share: the Plot report when it was saved, else the first saved file
+  const mainFile = (() => {
+    if (!active) return null;
+    const saved = active.kinds.map((k) => active.files[k]).filter((f): f is Extract<FileJob, { status: 'done' }> => f?.status === 'done');
+    return (active.files.pdf?.status === 'done' ? active.files.pdf : saved[0]) ?? null;
+  })();
+
+  const title = !isLoggedIn ? 'Plot files' : shownPlot ? shownPlot.label : 'Select a plot';
+  const cards = active ? FILES.filter((f) => active.kinds.includes(f.kind)) : FILES;
 
   return (
     <>
-      {showMapLabel && sheetH > 0 && (
+      {open && isLoggedIn && sheetH > 0 && (
         <View pointerEvents="none" style={[s.mapLabelWrap, { bottom: sheetH + 14 }]}>
           <Text style={s.mapLabel}>Tap a parcel to select it</Text>
         </View>
       )}
-    <Sheet visible={open} onClose={close} bottom={0} backdrop={false} maxHeight="85%" zIndex={60} elevation={20} onHeight={setSheetH}
-      style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#eef0f3', backgroundColor: '#fff' }}>
-      {/* White header with step dots (PlotMitra Prototype v2) */}
-      <Handle />
-      <View style={s.header}>
-        <View style={s.headLeft}>
-          {step === 2 && isLoggedIn && (
-            <Pressable onPress={reset} hitSlop={10} accessibilityLabel="Back"><ChevronLeft size={18} color={MUTED} /></Pressable>
-          )}
-          {/* Same download drawing as the nav bar's Download tab (design) */}
-          <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
-            <Path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" stroke={BLUE} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-          </Svg>
-          <Text style={s.headTitle}>{step === 1 ? 'Export Land Data' : 'Choose Format'}</Text>
-        </View>
-        <View style={s.headRight}>
-          <View style={s.dots}>
-            <View style={[s.dot, { backgroundColor: step === 1 ? BLUE : '#cfdcf0' }]} />
-            <View style={[s.dot, { backgroundColor: step === 2 ? BLUE : '#cfdcf0' }]} />
+      <Sheet visible={open} onClose={close} bottom={0} backdrop={false} maxHeight="85%" zIndex={60} elevation={20} onHeight={setSheetH}
+        style={s.sheet}>
+        {/* "Download" over the plot name, Change plot pill, dark round × */}
+        <View style={s.header}>
+          <View style={{ flex: 1 }}>
+            <Text style={s.kicker}>Download</Text>
+            <Text style={s.title} numberOfLines={1}>{title}</Text>
           </View>
-          <Pressable onPress={close} hitSlop={10} accessibilityLabel="Close"><X size={18} color={MUTED} strokeWidth={2.2} /></Pressable>
+          {isLoggedIn && plot && !active && (
+            <Pressable onPress={changePlot} style={({ pressed }) => [s.change, pressed && { backgroundColor: '#f1f6fd' }]}>
+              <Text style={s.changeText}>Change plot</Text>
+            </Pressable>
+          )}
+          <Pressable onPress={close} hitSlop={8} accessibilityLabel="Close" style={({ pressed }) => [s.close, pressed && { opacity: 0.85 }]}>
+            <X size={16} color="#fff" strokeWidth={2.6} />
+          </Pressable>
         </View>
-      </View>
 
-      <ScrollView contentContainerStyle={[s.body, { paddingBottom: 16 + insets.bottom }]} keyboardShouldPersistTaps="handled">
-        {!isLoggedIn ? (
-          <LoginGate text="Please login to download land data" items={['Download PDF reports', 'Export KML files', 'CAD file export']}
-            onLogin={() => { close(); events.openLogin.emit(); }} />
-        ) : step === 1 ? (
-          <>
-            {/* "Select Dropdown" button hidden: ['dropdown', 'Select Dropdown', ChevronDown] */}
-            {([['map', 'Select from Map', MousePointerClick]] as const).map(([id, label, Icon]) => {
-              const active = mode === id;
-              return (
-                <Pressable key={id} onPress={() => setMode(id)} style={[s.mode, active && s.modeActive]}>
-                  <Icon size={14} color={active ? '#fff' : MUTED} />
-                  <Text style={[s.modeText, active && { color: '#fff' }]}>{label}</Text>
-                </Pressable>
-              );
-            })}
-            {mode === 'map' && (
-              <View style={s.mapHint}>
-                <MousePointer2 size={30} color="#5b84c4" />
-                <Text style={s.mapHintTitle}>{canProceed ? `Gut ${plot.gut}, ${plot.village} selected` : 'Click on any parcel on the map'}</Text>
-                <Text style={s.mapHintText}>{canProceed ? 'Tap Proceed to choose formats' : 'The parcel will be selected automatically'}</Text>
+        <ScrollView contentContainerStyle={[s.body, { paddingBottom: 16 + insets.bottom }]} keyboardShouldPersistTaps="handled">
+          {!isLoggedIn ? (
+            <LoginGate text="Please login to download land data" items={['Plot report (PDF)', 'DP map (PDF)', 'Boundary (KML)']}
+              onLogin={() => { close(); events.openLogin.emit(); }} />
+          ) : !shownPlot ? (
+            <>
+              <View style={s.hint}>
+                <MousePointer2 size={15} color={BLUE} strokeWidth={2.2} />
+                <Text style={s.hintText}>Tap a plot on the map to select it</Text>
               </View>
-            )}
-            {mode === 'map' && missed && (
-              <Text style={s.missed}>No plot found there. Zoom in until the red plot boundaries show, then tap inside one.</Text>
-            )}
-            {/* "Select Dropdown" mode (off):
-            {mode === 'dropdown' && (
-              <View style={{ gap: 10 }}>
-                <Select label="District" value={plot.district} options={lists.districts} loading={loadingList === 'district'} onPick={(v) => pick('district', v)} />
-                <Select label="Taluka" value={plot.taluka} options={lists.talukas} disabled={!plot.district} loading={loadingList === 'taluka'} onPick={(v) => pick('taluka', v)} />
-                <Select label="Village" value={plot.village} options={lists.villages} disabled={!plot.taluka} loading={loadingList === 'village'} onPick={(v) => pick('village', v)} />
-                <Select label="Gut Number" value={plot.gut} options={lists.guts} disabled={!plot.village} loading={loadingList === 'gut'} onPick={(v) => pick('gut', v)} />
-              </View>
-            )} */}
-            {(() => {
-              const live = canProceed && !proceeding;
-              const fg = live ? '#fff' : '#9aa1ab';
-              return (
-                <Pressable onPress={proceed} disabled={!live}
-                  style={({ pressed }) => [s.dlBtn, { backgroundColor: live ? BLUE : '#f1f3f6' }, pressed && { transform: [{ scale: 0.97 }] }]}>
-                  {proceeding && <ActivityIndicator size="small" color={fg} />}
-                  <Text style={[s.dlText, { color: fg }]}>{proceeding ? 'Flying to location...' : 'Proceed to Export'}</Text>
-                  {!proceeding && <ChevronRight size={16} color={fg} />}
-                </Pressable>
-              );
-            })()}
-          </>
-        ) : (
-          <>
-            <View style={s.summary}>
-              <MapPin size={14} color={BLUE} />
-              <Text style={s.summaryText} numberOfLines={1}>
-                <Text style={{ fontFamily: fonts.semibold, color: '#14181f' }}>{plot.village}</Text>
-                <Text style={{ color: '#9aa1ab' }}> · {plot.taluka} · {plot.district}</Text>
-                <Text style={{ color: BLUE, fontFamily: fonts.bold }}> · Gut {plot.gut}</Text>
-              </Text>
-            </View>
-            <Text style={s.formatLabel}>Select File Format</Text>
-            <View style={{ flexDirection: 'row', gap: 6, marginTop: -6 }}>
-              {(Object.keys(FILE_TYPES) as FileKind[]).map((k) => {
-                const on = files.includes(k);
+              {missed && <Text style={s.missed}>No plot found there. Zoom in until the red plot boundaries show, then tap inside one.</Text>}
+            </>
+          ) : (
+            <>
+              {cards.map((f) => {
+                const fj = active?.files[f.kind];
+                const on = active ? true : files.includes(f.kind);
+                const lit = on && (pro || !!active);
+                const doneFile = fj?.status === 'done' ? fj : null;
                 return (
-                  <Pressable key={k} onPress={() => setFiles((f) => (on ? f.filter((x) => x !== k) : [...f, k]))}
-                    style={[s.file, on && s.fileOn]}>
-                    {/* Design: a solid blue square when ticked */}
-                    <View style={[s.check, on && { backgroundColor: BLUE, borderColor: BLUE }]} />
-                    <Text style={[s.fileText, on && { color: BLUE }]}>{FILE_TYPES[k].label}</Text>
+                  <Pressable key={f.kind} onPress={() => (active ? doneFile && openFile(doneFile) : toggleFile(f.kind))}
+                    style={[s.card, lit && s.cardOn, !pro && !active && { opacity: 0.55 }]}
+                    accessibilityRole={active ? 'button' : 'checkbox'} accessibilityState={{ checked: on }}>
+                    <View style={[s.check, lit && s.checkOn]}>{lit && <Check size={12} color="#fff" strokeWidth={3.4} />}</View>
+                    <View style={{ flex: 1 }}>
+                      <View style={s.cardTitleRow}>
+                        <Text style={s.cardTitle}>{f.title}</Text>
+                        <Text style={s.ext}>{f.ext}</Text>
+                      </View>
+                      <Text style={s.cardDesc}>{f.desc}</Text>
+                    </View>
+                    {fj?.status === 'run' && (
+                      <View style={s.status}><ActivityIndicator size="small" color={BLUE} /><Text style={[s.statusText, { color: BLUE }]}>Generating</Text></View>
+                    )}
+                    {fj?.status === 'done' && (
+                      <View style={s.status}><Check size={14} color={GREEN} strokeWidth={3} /><Text style={[s.statusText, { color: GREEN }]}>Saved</Text></View>
+                    )}
+                    {fj?.status === 'fail' && (
+                      <View style={{ alignItems: 'flex-end', gap: 2 }}>
+                        <Text style={[s.statusText, { color: '#c01010' }]}>Failed</Text>
+                        <Pressable onPress={() => (fj.locked ? upgrade() : downloadJob.retry(f.kind))} hitSlop={8}>
+                          <Text style={s.retry}>{fj.locked ? 'Upgrade' : 'Retry'}</Text>
+                        </Pressable>
+                      </View>
+                    )}
                   </Pressable>
                 );
               })}
-            </View>
-            {(error === 'FREE_TRIAL_EXPIRED' || error === 'REQUIRES_PLAN') && (
-              <View style={s.locked}>
-                <Text style={s.lockedTitle}>Unlock downloads</Text>
-                <Text style={s.lockedText}>PDF, KML and DP PDF for this plot</Text>
-                <Pressable onPress={upgrade} style={({ pressed }) => [s.upgradeBtn, pressed && { opacity: 0.9 }]}>
-                  <Text style={s.upgradeText}>Upgrade to Basic</Text>
-                </Pressable>
-              </View>
-            )}
-            {error === 'DOWNLOAD_FAILED' && (
-              <View style={s.failBox}>
-                <Text style={s.failTitle}>Download failed</Text>
-                <Text style={s.lockedText}>Something went wrong. Please try again.</Text>
-              </View>
-            )}
-            {/* Grey while nothing is selected or downloading, then brand blue */}
-            {(() => {
-              const live = files.length > 0 && !downloading;
-              const fg = live ? '#fff' : '#9aa1ab';
-              return (
-                <Pressable onPress={exportAll} disabled={!live}
-                  style={({ pressed }) => [s.dlBtn, { backgroundColor: live ? BLUE : '#f1f3f6' }, pressed && { transform: [{ scale: 0.97 }] }]}>
-                  {/* Text only (design); the spinner still shows while downloading */}
-                  {downloading && <ActivityIndicator size="small" color={fg} />}
-                  <Text style={[s.dlText, { color: fg }]}>
-                    {downloading ? 'Downloading...' : `Download Selected (${files.length})`}
-                  </Text>
-                </Pressable>
-              );
-            })()}
-          </>
-        )}
-      </ScrollView>
-    </Sheet>
+
+              {!active && (
+                <>
+                  {!pro && (
+                    <View style={s.lockNote}>
+                      <Lock size={12} color={MUTED} strokeWidth={2.4} />
+                      <Text style={s.lockText}>Downloads are part of the Pro plan</Text>
+                    </View>
+                  )}
+                  {(() => {
+                    const live = pro && files.length > 0 && !asking;
+                    const fg = live ? '#fff' : '#9aa1ab';
+                    const label = !pro ? 'Upgrade to download'
+                      : asking ? 'Choose a folder…'
+                      : files.length ? `Download ${files.length} file${files.length > 1 ? 's' : ''}` : 'Pick at least one file';
+                    return (
+                      <Pressable onPress={startDownload} disabled={pro && !live}
+                        style={({ pressed }) => [s.dlBtn, { backgroundColor: live ? BLUE : '#eef0f3' }, pressed && { opacity: 0.9 }]}>
+                        {pro && <Download size={16} color={fg} strokeWidth={2.4} />}
+                        <Text style={[s.dlText, { color: fg }]}>{label}</Text>
+                      </Pressable>
+                    );
+                  })()}
+                </>
+              )}
+
+              {running && <Text style={s.foot}>You can close this — files keep generating</Text>}
+
+              {active && !running && (
+                <>
+                  <Text style={s.foot}>{finishedText(active)}</Text>
+                  <View style={s.actions}>
+                    <Pressable onPress={() => mainFile && openFile(mainFile)} disabled={!mainFile}
+                      style={({ pressed }) => [s.action, s.actionLine, !mainFile && { opacity: 0.5 }, pressed && { backgroundColor: '#f5f6f8' }]}>
+                      <Text style={s.actionLineText}>Open</Text>
+                    </Pressable>
+                    <Pressable onPress={() => mainFile && shareFile(mainFile)} disabled={!mainFile}
+                      style={({ pressed }) => [s.action, s.actionLine, !mainFile && { opacity: 0.5 }, pressed && { backgroundColor: '#f5f6f8' }]}>
+                      <Text style={s.actionLineText}>Share</Text>
+                    </Pressable>
+                    <Pressable onPress={done} style={({ pressed }) => [s.action, { backgroundColor: BLUE }, pressed && { opacity: 0.9 }]}>
+                      <Text style={s.actionDoneText}>Done</Text>
+                    </Pressable>
+                  </View>
+                </>
+              )}
+            </>
+          )}
+        </ScrollView>
+      </Sheet>
+      {toast.node}
     </>
   );
 }
 
+/* "Select Dropdown" mode (off, user's choice 2026-12-01): District → Taluka → Village → Gut lists from
+   https://plotmitra.geopulsea.com/api/api/features/lookup. Its code from the old two-step panel is kept here.
+  ── "Select Dropdown" mode (off): District → Taluka → Village → Gut lists from /features/lookup ──
+  // Dropdown cascade
+  useEffect(() => {
+    if (!open || !isLoggedIn || mode !== 'dropdown' || lists.districts.length) return;
+    setLoadingList('district');
+    lookup({}).then((d) => setLists((l) => ({ ...l, districts: d.districts || [] }))).catch(() => {}).finally(() => setLoadingList(null));
+  }, [open, isLoggedIn, mode, lists.districts.length]);
+  
+  const pick = async (level: keyof Plot, value: string) => {
+    if (level === 'district') {
+      setPlot({ district: value, taluka: '', village: '', gut: '' });
+      setLists((l) => ({ ...l, talukas: [], villages: [], guts: [] }));
+      setLoadingList('taluka');
+      const d = await lookup({ district: value }).catch(() => ({}));
+      setLists((l) => ({ ...l, talukas: d.talukas || [] }));
+    } else if (level === 'taluka') {
+      setPlot((p) => ({ ...p, taluka: value, village: '', gut: '' }));
+      setLists((l) => ({ ...l, villages: [], guts: [] }));
+      setLoadingList('village');
+      const d = await lookup({ district: plot.district, taluka: value }).catch(() => ({}));
+      setLists((l) => ({ ...l, villages: d.villages || [] }));
+    } else if (level === 'village') {
+      setPlot((p) => ({ ...p, village: value, gut: '' }));
+      setLists((l) => ({ ...l, guts: [] }));
+      setLoadingList('gut');
+      const d = await lookup({ district: plot.district, taluka: plot.taluka, village: value }).catch(() => ({}));
+      setLists((l) => ({ ...l, guts: (d.guts || []).map(String) }));
+    } else {
+      setPlot((p) => ({ ...p, gut: value }));
+    }
+    setLoadingList(null);
+  };
+
 // "Select Dropdown" mode (off): web FloatingSelect, a field with an inline list (max 180 high) opening under it
-/*
 function Select({ label, value, options, onPick, disabled, loading }: {
   label: string; value: string; options: string[]; onPick: (v: string) => void; disabled?: boolean; loading?: boolean;
 }) {
@@ -343,32 +362,8 @@ function Select({ label, value, options, onPick, disabled, loading }: {
     </View>
   );
 }
-*/
 
-const s = StyleSheet.create({
-  header: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 2, paddingBottom: 10,
-    borderBottomWidth: 1, borderBottomColor: '#eef0f3',
-  },
-  headLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  headTitle: { color: '#14181f', fontSize: 16, fontFamily: fonts.bold },
-  headRight: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  dots: { flexDirection: 'row', gap: 4 },
-  dot: { width: 7, height: 7, borderRadius: 4 },
-  missed: { fontSize: 12, color: '#dc2626', fontFamily: fonts.semibold, textAlign: 'center' },
-  body: { padding: 14, gap: 12 },
-  mode: { flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', paddingVertical: 11, borderRadius: 10, borderWidth: 1, borderColor: '#e6e9ee' },
-  modeActive: { backgroundColor: BLUE, borderColor: BLUE },
-  modeText: { fontSize: 13, fontFamily: fonts.semibold, color: MUTED },
-  mapHint: { alignItems: 'center', gap: 6, paddingVertical: 28, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#cfdcf0', backgroundColor: '#f1f6fd' },
-  mapHintTitle: { fontSize: 14, fontFamily: fonts.semibold, color: BLUE, textAlign: 'center', marginTop: 4 },
-  mapHintText: { fontSize: 12, color: '#6b93cf', fontFamily: fonts.regular, textAlign: 'center' },
-  // "Tap a parcel to select it" on the map (same style as the Measure tool's map label)
-  mapLabelWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 59, elevation: 19 },
-  mapLabel: {
-    fontSize: 11, fontFamily: 'monospace', fontWeight: '500', color: '#4b5a45', backgroundColor: 'rgba(255,255,255,0.75)',
-    paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, overflow: 'hidden', textAlign: 'center',
-  },
+// styles:
   dropdown: {
     position: 'absolute', top: '100%', left: 0, right: 0, marginTop: 4, maxHeight: 180, backgroundColor: '#fff',
     borderRadius: 12, borderWidth: 1, borderColor: '#f3f4f6', elevation: 12, overflow: 'hidden',
@@ -378,20 +373,46 @@ const s = StyleSheet.create({
   optionText: { fontSize: 14, color: '#374151', fontFamily: fonts.regular },
   select: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', height: 46, paddingHorizontal: 12, borderRadius: 12, borderWidth: 2, borderColor: '#e5e7eb', backgroundColor: '#fff' },
   selectText: { flex: 1, fontSize: 14, color: '#1f2937', fontFamily: fonts.semibold },
-  summary: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 11, backgroundColor: '#f1f6fd', borderWidth: 1, borderColor: '#cfdcf0' },
-  summaryText: { flex: 1, fontSize: 13, color: '#4a5260', fontFamily: fonts.regular },
-  formatLabel: { fontSize: 10, fontFamily: fonts.bold, color: '#9aa1ab', textTransform: 'uppercase', letterSpacing: 0.8 },
-  file: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10, borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#f5f6f8' },
-  fileOn: { borderColor: BLUE, backgroundColor: 'rgba(11,74,162,0.06)' },
-  check: { width: 14, height: 14, borderRadius: 3, borderWidth: 1.5, borderColor: '#d9dde3', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
-  fileText: { fontSize: 12, fontFamily: fonts.semibold, color: '#4a5260' },
-  dlBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12, borderRadius: 10 },
+
+*/
+
+const s = StyleSheet.create({
+  sheet: { borderTopLeftRadius: 18, borderTopRightRadius: 18, borderTopWidth: 1, borderColor: '#eef0f3', backgroundColor: '#fff' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 10 },
+  kicker: { fontSize: 11, color: MUTED, fontFamily: fonts.semibold },
+  title: { fontSize: 17, color: '#14181f', fontFamily: fonts.extrabold, marginTop: 1 },
+  change: { height: 32, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: '#cfdcf0', justifyContent: 'center' },
+  changeText: { fontSize: 12.5, color: BLUE, fontFamily: fonts.bold },
+  close: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#4a5260', alignItems: 'center', justifyContent: 'center' },
+  body: { paddingHorizontal: 14, paddingTop: 2, gap: 8 },
+  hint: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10, backgroundColor: '#f1f6fd' },
+  hintText: { fontSize: 12.5, color: BLUE, fontFamily: fonts.semibold },
+  missed: { fontSize: 12, color: '#dc2626', fontFamily: fonts.semibold, textAlign: 'center' },
+  card: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#fff' },
+  cardOn: { borderColor: BLUE, backgroundColor: '#f5f8fd' },
+  check: { width: 18, height: 18, borderRadius: 4, borderWidth: 1.5, borderColor: '#b8c0cc', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  checkOn: { backgroundColor: BLUE, borderColor: BLUE },
+  cardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  cardTitle: { fontSize: 13.5, color: '#14181f', fontFamily: fonts.bold },
+  ext: { fontSize: 9, color: MUTED, fontFamily: fonts.bold, backgroundColor: '#f1f3f6', paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4, overflow: 'hidden', letterSpacing: 0.3 },
+  cardDesc: { fontSize: 11.5, color: MUTED, fontFamily: fonts.regular, marginTop: 2 },
+  status: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  statusText: { fontSize: 12, fontFamily: fonts.bold },
+  retry: { fontSize: 12, color: BLUE, fontFamily: fonts.bold, textDecorationLine: 'underline' },
+  lockNote: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, marginTop: 2 },
+  lockText: { fontSize: 11.5, color: MUTED, fontFamily: fonts.regular },
+  dlBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 46, borderRadius: 10, marginTop: 4 },
   dlText: { fontSize: 14, fontFamily: fonts.bold },
-  locked: { alignItems: 'center', paddingVertical: 18, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#f7f9fc' },
-  lockedTitle: { fontSize: 15, fontFamily: fonts.bold, color: '#14181f' },
-  lockedText: { fontSize: 12, color: MUTED, fontFamily: fonts.regular, marginTop: 4, textAlign: 'center' },
-  upgradeBtn: { marginTop: 12, backgroundColor: '#e3262d', borderRadius: 10, paddingHorizontal: 26, paddingVertical: 10 },
-  upgradeText: { fontSize: 14, fontFamily: fonts.bold, color: '#fff' },
-  failBox: { alignItems: 'center', paddingVertical: 14, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#fdf3f3' },
-  failTitle: { fontSize: 14, fontFamily: fonts.semibold, color: '#c01010' },
+  foot: { fontSize: 12, color: MUTED, fontFamily: fonts.regular, textAlign: 'center', marginTop: 4 },
+  actions: { flexDirection: 'row', gap: 8, marginTop: 2 },
+  action: { flex: 1, height: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  actionLine: { borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#fff' },
+  actionLineText: { fontSize: 13.5, color: '#14181f', fontFamily: fonts.semibold },
+  actionDoneText: { fontSize: 13.5, color: '#fff', fontFamily: fonts.bold },
+  // "Tap a parcel to select it" on the map (same style as the Measure tool's map label)
+  mapLabelWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 59, elevation: 19 },
+  mapLabel: {
+    fontSize: 11, fontFamily: 'monospace', fontWeight: '500', color: '#4b5a45', backgroundColor: 'rgba(255,255,255,0.75)',
+    paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, overflow: 'hidden', textAlign: 'center',
+  },
 });

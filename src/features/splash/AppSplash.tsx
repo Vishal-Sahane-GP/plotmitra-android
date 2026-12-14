@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Image, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { Animated, Easing, Image, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Application from 'expo-application';
@@ -31,6 +31,9 @@ const PHRASES = ['DP Maps', 'Land Parcels', 'Satellite Imagery'];
 const TYPE_START = 1500;     // first phrase stays on screen until here
 const TYPE_HOLD = 1000;      // pause on a fully typed phrase
 const TYPE_LAST_HOLD = 600;  // pause on the last phrase before the splash fades
+const TYPE_MS = 80;          // typing one letter (design: fixed 80 ms)
+const DELETE_MS = 35;        // deleting one letter
+const NEXT_WORD_MS = 250;    // pause before typing the next phrase
 const CLOUD = 'M20 50h110a20 20 0 0 0 0-40 28 28 0 0 0-52-6 22 22 0 0 0-38 12A17 17 0 0 0 20 50z';
 
 
@@ -236,23 +239,40 @@ const TypingLine = memo(function TypingLine({ started, onDone }: { started: bool
   }, [started, caret]);
   useEffect(() => {
     if (!started) return;
+    // The design's sequence as a timeline (ms from start → text), worked out once. Each step is shown at
+    // its planned time from the start, so a busy JS thread (the map loading underneath) can't make the
+    // delays add up: the typing stays in step with the "Sky is the Limit" line, as in the design.
     const last = PHRASES.length - 1;
-    let idx = 0; let len = PHRASES[0].length; let del = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = () => {
+    const steps: { at: number; text: string }[] = [];
+    let t = TYPE_START; let idx = 0; let len = PHRASES[0].length; let del = true;
+    for (;;) {
       const word = PHRASES[idx];
       let wait: number;
-      if (!del && len < word.length) { len += 1; wait = 60 + Math.random() * 40; }
+      if (!del && len < word.length) { len += 1; wait = TYPE_MS; }
       else if (!del) {
-        if (idx === last) { timer = setTimeout(onDone, TYPE_LAST_HOLD); return; }
+        if (idx === last) break;
         del = true; wait = TYPE_HOLD;
       }
-      else if (len > 0) { len -= 1; wait = 35; }
-      else { idx += 1; del = false; wait = 250; }
-      setText(PHRASES[idx].slice(0, len));
-      timer = setTimeout(tick, wait);
+      else if (len > 0) { len -= 1; wait = DELETE_MS; }
+      else { idx += 1; del = false; wait = NEXT_WORD_MS; }
+      steps.push({ at: t, text: PHRASES[idx].slice(0, len) });
+      t += wait;
+    }
+    // t is when the last phrase finished typing (the design's 80 ms wait after its last letter included)
+    const doneAt = t + TYPE_LAST_HOLD;
+    const t0 = Date.now();
+    let i = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const run = () => {
+      const now = Date.now() - t0;
+      // Late? jump straight to the step that is due now
+      while (i < steps.length && steps[i].at <= now) i += 1;
+      if (i > 0) setText(steps[i - 1].text);
+      if (i < steps.length) timer = setTimeout(run, Math.max(0, steps[i].at - now));
+      else if (now >= doneAt) onDone();
+      else timer = setTimeout(run, doneAt - now);
     };
-    timer = setTimeout(tick, TYPE_START);
+    timer = setTimeout(run, TYPE_START);
     return () => clearTimeout(timer);
   }, [started, onDone]);
   return (
@@ -313,6 +333,8 @@ export function AppSplash({ ready, onShown, onLeave, onDone }: {
   }), [fade]);
   const [typingDone, setTypingDone] = useState(false);
   const onTyped = useCallback(() => setTypingDone(true), []);
+  // Design: a tap skips the rest of the sequence (once the saved login is loaded, so the next screen is right)
+  const [skipped, setSkipped] = useState(false);
   const name = useFadeIn(300, started);
   const desc = useFadeIn(550, started);
   const version = Application.nativeApplicationVersion;
@@ -336,17 +358,17 @@ export function AppSplash({ ready, onShown, onLeave, onDone }: {
     return () => loops.forEach((l) => l.stop());
   }, [started, shadow, lift, ripple, bar]);
 
-  // Leave once the app is ready and the sequence (all typed phrases included) has played
+  // Leave once the app is ready and the sequence (all typed phrases included) has played, or at once on a tap
   useEffect(() => {
-    if (!ready || !started || !typingDone) return;
-    const wait = Math.max(0, start.current + MIN_DURATION - Date.now());
+    if (!ready || !started || !(typingDone || skipped)) return;
+    const wait = skipped ? 0 : Math.max(0, start.current + MIN_DURATION - Date.now());
     const t = setTimeout(() => {
       setLeaving(true);   // like pm-leaving: taps go through to the app while fading
       onLeave?.();
       Animated.timing(fade, { toValue: 0, duration: FADE, easing: Easing.inOut(Easing.ease), useNativeDriver: true }).start(() => onDone());
     }, wait);
     return () => clearTimeout(t);
-  }, [ready, started, typingDone, fade, onDone, onLeave]);
+  }, [ready, started, typingDone, skipped, fade, onDone, onLeave]);
 
   const onLayout = (e: LayoutChangeEvent) => {
     if (!height) setHeight(e.nativeEvent.layout.height);
@@ -416,6 +438,10 @@ export function AppSplash({ ready, onShown, onLeave, onDone }: {
             </View>
             <Text style={s.version}>{version ? `v${version}` : ' '}</Text>
           </View>
+
+          {/* On top of everything: tap to skip (nothing to do before the login is loaded or while leaving) */}
+          <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Skip"
+            onPress={ready && started && !leaving ? () => setSkipped(true) : undefined} />
         </>
       )}
     </Animated.View>

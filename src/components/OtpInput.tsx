@@ -10,6 +10,8 @@ type Props = {
   onChange: (v: string) => void;
   onComplete?: (v: string) => void;
   error?: boolean;
+  /** Border of the box being typed in (default brand blue; red on Delete account) */
+  accent?: string;
 };
 
 /**
@@ -18,7 +20,7 @@ type Props = {
  * paste fill the whole code at once.
  */
 export const OtpInput = forwardRef<OtpInputHandle, Props>(function OtpInput(
-  { value, onChange, onComplete, error },
+  { value, onChange, onComplete, error, accent },
   ref,
 ) {
   const input = useRef<TextInputInstance>(null);
@@ -43,7 +45,7 @@ export const OtpInput = forwardRef<OtpInputHandle, Props>(function OtpInput(
           return (
             <View
               key={i}
-              style={[styles.box, active && styles.boxActive, error && styles.boxError]}
+              style={[styles.box, active && styles.boxActive, active && !!accent && { borderColor: accent }, error && styles.boxError]}
             >
               <Text style={styles.digit}>{value[i] ?? ''}</Text>
             </View>

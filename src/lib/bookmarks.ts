@@ -41,7 +41,8 @@ function sameParcel(b: Bookmark, p: Parcel) {
 export function defaultBookmarkName(p: Parcel | null) {
   if (!p) return '';
   const village = p.villageEn || p.village || 'Unknown';
-  return p.gut ? `Gut ${p.gut} · ${village}` : village;
+  // "Gut 260, Pirangut" (design)
+  return p.gut ? `Gut ${p.gut}, ${village}` : village;
 }
 
 export const getCachedBookmarks = () => cache;

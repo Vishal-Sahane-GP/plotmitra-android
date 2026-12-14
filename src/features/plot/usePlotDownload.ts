@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { downloadAndShare, errorCode } from '@/lib/planRequest';
+import { downloadAndShare, errorCode, fetchFileBytes } from '@/lib/planRequest';
 
 export const PDF_GENERATE_API = 'https://plotmitra.geopulsea.com/api/api/pdf/generate';
 export const KML_GENERATE_API = 'https://plotmitra.geopulsea.com/api/api/kml/generate';
@@ -12,17 +12,22 @@ export const FILE_TYPES: Record<FileKind, { label: string; api: string; ext: str
   dppdf: { label: 'DP PDF', api: DPPDF_GENERATE_API, ext: 'pdf', extraBody: { edge_buffer: 20 } },
 };
 
-type PlotRef = { gut: string | null; village: string | null; taluka: string | null; district: string | null };
+export type PlotRef = { gut: string | null; village: string | null; taluka: string | null; district: string | null };
+
+const requestBody = (plot: PlotRef, kind: FileKind) =>
+  ({ gut_number: plot.gut, village: plot.village, taluka: plot.taluka, district: plot.district, ...FILE_TYPES[kind].extraBody });
+
+/** "Gut_260_Pirangut_Mulshi.pdf" (DP map: "…_DP.pdf") */
+export const plotFileName = (plot: PlotRef, kind: FileKind) =>
+  `Gut_${plot.gut}_${plot.village}_${plot.taluka}${kind === 'dppdf' ? '_DP' : ''}.${FILE_TYPES[kind].ext}`;
 
 export async function downloadPlotFile(plot: PlotRef, kind: FileKind) {
-  const t = FILE_TYPES[kind];
-  const suffix = kind === 'dppdf' ? '_DP' : '';
-  return downloadAndShare(
-    t.api,
-    { gut_number: plot.gut, village: plot.village, taluka: plot.taluka, district: plot.district, ...t.extraBody },
-    `Gut_${plot.gut}_${plot.village}_${plot.taluka}${suffix}.${t.ext}`,
-  );
+  return downloadAndShare(FILE_TYPES[kind].api, requestBody(plot, kind), plotFileName(plot, kind));
 }
+
+/** One file's bytes (Download panel's background job). Throws a PlanErrorCode. */
+export const fetchPlotFile = (plot: PlotRef, kind: FileKind, signal?: AbortSignal) =>
+  fetchFileBytes(FILE_TYPES[kind].api, requestBody(plot, kind), signal);
 
 /** error: null | REQUIRES_PLAN | FREE_TRIAL_EXPIRED | DOWNLOAD_FAILED */
 export function usePlotDownload(plot: PlotRef | null, kind: FileKind) {

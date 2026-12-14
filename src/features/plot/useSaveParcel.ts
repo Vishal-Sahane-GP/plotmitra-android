@@ -21,15 +21,17 @@ export function useSaveParcel(parcel: Parcel | null) {
   // Bookmarks changed elsewhere (saved or removed in another panel)
   useEffect(() => subscribeBookmarks(() => setSaved(isBookmarked(parcel))), [parcel]);
 
-  /** Saves (with `name`, default "Gut … village") or removes the bookmark */
-  const toggle = async (name?: string) => {
-    if (!isLoggedIn) { events.openLogin.emit(); return; }
-    if (!parcel || saving) return;
+  /** Saves (with `name`, default "Gut 260, village") or removes the bookmark.
+   *  Returns the new saved state, or null when nothing was done (logged out / busy). */
+  const toggle = async (name?: string): Promise<boolean | null> => {
+    if (!isLoggedIn) { events.openLogin.emit(); return null; }
+    if (!parcel || saving) return null;
     setSaving(true);
     const res = await toggleBookmark(parcel, getZoom() || 16, saved ? undefined : (name?.trim() || defaultBookmarkName(parcel)));
     setSaved(res.saved);
     setSaving(false);
     if (res.saved) notifySuccess();
+    return res.saved;
   };
   return { saved, saving, toggle };
 }

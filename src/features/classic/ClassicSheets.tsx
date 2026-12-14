@@ -2,25 +2,20 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Lock, X } from 'lucide-react-native';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react-native';
 import { Handle, Sheet } from '@/components/ui';
-import { Gradient } from '@/components/Gradient';
 import { useAuth } from '@/auth/AuthContext';
 import { API_ROOT } from '@/lib/config';
 import { api } from '@/lib/api';
 import { fetchBookmarks, removeBookmark, renameBookmark, type Bookmark } from '@/lib/bookmarks';
 import { events } from '@/lib/events';
 import { fonts } from '@/lib/fonts';
-import { isPro } from '@/lib/plans';
-import type { LayerVisibility } from '@/map/layers';
-import { useMapState } from '@/map/MapContext';
 import { LoginGate } from '@/features/insights/LandInsightsSheet';
 
 // The bottom sheets of the Play Store app (plotmitrafront `version1`, MobileInterface.jsx):
-// "Development Plans" (DP Layers tab), "My Profile" (☰ in the search bar) and "My Bookmarks" (bookmark button).
+// "My Profile" (☰ in the search bar) and "My Bookmarks" (bookmark button).
 
 const BLUE = '#0b4aa2';
-const UPGRADE_RED = '#e3262d';
 
 /** Shared shell: dimmed backdrop, white sheet up to 82% high, grey handle, white title bar with a divider (PlotMitra Prototype v2) */
 function ClassicSheet({ visible, title, onClose, children }: { visible: boolean; title: string; onClose: () => void; children: ReactNode }) {
@@ -36,130 +31,6 @@ function ClassicSheet({ visible, title, onClose, children }: { visible: boolean;
         {children}
       </ScrollView>
     </Sheet>
-  );
-}
-
-/** Brand-blue checkbox (PlotMitra Prototype v2) */
-function CheckBox({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <Pressable onPress={() => onChange(!value)} hitSlop={10}
-      style={[s.checkbox, value && { backgroundColor: BLUE, borderColor: BLUE }]}>
-      {value && <Check size={12} color="#fff" strokeWidth={3.5} />}
-    </Pressable>
-  );
-}
-
-/** Small 32×16 switch used for the overlay sub-layers */
-function MiniSwitch({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <Pressable onPress={() => onChange(!value)} hitSlop={8} style={[s.miniTrack, { backgroundColor: value ? BLUE : '#d1d5db' }]}>
-      <View style={[s.miniKnob, { left: value ? 18 : 2 }]} />
-    </Pressable>
-  );
-}
-
-const Swatch = ({ colors, size = 16, radius = 4 }: { colors: string[]; size?: number; radius?: number }) => (
-  colors.length > 1
-    ? <View style={{ width: size, height: size, borderRadius: radius, overflow: 'hidden' }}><Gradient from={colors[0]} to={colors[1]} /></View>
-    : <View style={{ width: size, height: size, borderRadius: radius, backgroundColor: colors[0] }} />
-);
-
-/**
- * Overlay sample, drawn like the layer on the map (layers.ts), in the design's style (PlotMitra Prototype v2):
- * see-through fill + border, a dashed border (TOD Zones), or red / blue lines (Redline Blueline).
- */
-type SampleStyle = { fill: string; border: string; dashed?: boolean; lines?: [string, string] };
-
-const OVERLAY_ROWS: { key: keyof LayerVisibility; name: string; sample: SampleStyle }[] = [
-  { key: 'redlineBlueline', name: 'Redline Blueline', sample: { fill: '#fff', border: '#e6e9ee', lines: ['#ef4444', '#3b82f6'] } },
-  { key: 'congestedArea', name: 'Congested Area', sample: { fill: 'rgba(249,115,22,0.5)', border: 'rgba(249,115,22,0.5)' } },
-  { key: 'hillStation', name: 'Hill Station', sample: { fill: 'rgba(34,197,94,0.5)', border: '#22c55e' } },
-  { key: 'todZones', name: 'TOD Zones', sample: { fill: '#fff', border: '#be123c', dashed: true } },
-  { key: 'riverMh', name: 'River MH', sample: { fill: 'rgba(66,165,245,0.5)', border: '#1565c0' } },
-  { key: 'waterbody', name: 'Water Body', sample: { fill: 'rgba(0,137,123,0.5)', border: '#004d40' } },
-  // Outline only on the map, purple for Municipal Corporations
-  { key: 'authorities', name: 'Maharashtra Authorities', sample: { fill: '#fff', border: '#7b2cbf' } },
-];
-
-function OverlaySwatch({ sample, size }: { sample: SampleStyle; size: number }) {
-  const line = Math.max(1.5, size / 7);
-  return (
-    <View style={{
-      width: size, height: size, borderRadius: 3, borderWidth: size > 10 ? 1.5 : 1.2,
-      borderColor: sample.border, borderStyle: sample.dashed ? 'dashed' : 'solid', backgroundColor: sample.fill,
-      justifyContent: 'center', gap: size / 6, paddingHorizontal: 1, overflow: 'hidden',
-    }}>
-      {sample.lines?.map((c) => <View key={c} style={{ height: line, borderRadius: line / 2, backgroundColor: c }} />)}
-    </View>
-  );
-}
-
-// ── Development Plans (DP Layers tab) ────────────────────────────────────────
-export function ClassicDpSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
-  const { isLoggedIn, user } = useAuth();
-  const m = useMapState();
-  const pro = isPro(user);
-  const [groupOpen, setGroupOpen] = useState(true);
-  const allOn = OVERLAY_ROWS.every((o) => m.visibility[o.key]);
-
-  const row = (label: string, value: boolean, onChange: (v: boolean) => void, swatch?: ReactNode, bold?: boolean) => (
-    <View style={s.layerRow}>
-      <CheckBox value={value} onChange={onChange} />
-      {swatch}
-      <Text style={[s.layerText, bold && { fontFamily: fonts.semibold }]}>{label}</Text>
-    </View>
-  );
-
-  return (
-    <ClassicSheet visible={visible} title="Development Plans" onClose={onClose}>
-      <View style={{ padding: 20, gap: 8 }}>
-        {/* Empty swatch space so the names line up with the rows below (design) */}
-        {row('DP Layers', m.dpVisible, m.setDpVisible, <View style={{ width: 16 }} />)}
-        {row('Regional Plan', m.visibility.rp, (v) => m.setLayer('rp', v), <Swatch colors={['#4ade80', '#60a5fa']} />)}
-        {row('Contour Lines', m.visibility.contour, (v) => m.setLayer('contour', v), <Swatch colors={['#c17a3a']} />)}
-        {row('Admin Boundaries', m.visibility.allFeatures, (v) => m.setLayer('allFeatures', v), <Swatch colors={['#ff6600']} />)}
-
-        {/* Overlay group: Pro → the layer switches; otherwise the "Upgrade to Pro" card (design) */}
-        <View style={s.group}>
-          <Pressable onPress={() => setGroupOpen(!groupOpen)} style={s.groupHead}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              {pro && <CheckBox value={allOn} onChange={(v) => OVERLAY_ROWS.forEach((o) => m.setLayer(o.key, v))} />}
-              <Text style={s.groupTitle}>Overlay</Text>
-            </View>
-            <ChevronDown size={16} color="#6b7380" style={{ transform: [{ rotate: groupOpen ? '180deg' : '0deg' }] }} />
-          </Pressable>
-          {groupOpen && (pro ? OVERLAY_ROWS.map((o) => (
-            <View key={o.key} style={s.subRow}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <OverlaySwatch sample={o.sample} size={14} />
-                <Text style={s.layerText}>{o.name}</Text>
-              </View>
-              <MiniSwitch value={m.visibility[o.key]} onChange={(v) => m.setLayer(o.key, v)} />
-            </View>
-          )) : (
-            <View style={s.lockCard}>
-              <View style={s.lockIcon}><Lock size={16} color={BLUE} strokeWidth={2.2} /></View>
-              <Text style={s.lockText}>Upgrade to <Text style={{ color: BLUE, fontFamily: fonts.bold }}>Pro</Text> to unlock Overlay layers</Text>
-              <View style={s.lockGrid}>
-                {OVERLAY_ROWS.map((o) => (
-                  <View key={o.key} style={s.lockCell}>
-                    <View style={s.lockSwatch}><OverlaySwatch sample={o.sample} size={12} /></View>
-                    <Text style={s.lockItem} numberOfLines={1}>{o.name}</Text>
-                  </View>
-                ))}
-              </View>
-              <Pressable style={({ pressed }) => [s.lockBtn, { backgroundColor: isLoggedIn ? UPGRADE_RED : BLUE }, pressed && { opacity: 0.9 }]}
-                onPress={() => {
-                  if (!isLoggedIn) { onClose(); events.openLogin.emit(); return; }
-                  events.openPayment.emit();
-                }}>
-                <Text style={s.lockBtnText}>{isLoggedIn ? 'Upgrade to Pro' : 'Login to Continue'}</Text>
-              </Pressable>
-            </View>
-          ))}
-        </View>
-      </View>
-    </ClassicSheet>
   );
 }
 
@@ -408,24 +279,6 @@ const s = StyleSheet.create({
   title: { color: '#14181f', fontSize: 17, fontFamily: fonts.bold },
   close: { borderRadius: 999 },
 
-  checkbox: { width: 18, height: 18, borderRadius: 4, borderWidth: 1.5, borderColor: '#9aa1ab', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
-  layerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 16, borderRadius: 12, borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#fff' },
-  layerText: { fontSize: 14, fontFamily: fonts.semibold, color: '#374151' },
-  group: { marginTop: 4, borderWidth: 1, borderColor: '#e6e9ee', borderRadius: 12, overflow: 'hidden' },
-  groupHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 16, backgroundColor: '#f5f6f8' },
-  groupTitle: { fontSize: 14, fontFamily: fonts.semibold, color: '#4a5260' },
-  subRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderTopWidth: 1, borderTopColor: '#f3f4f6' },
-  miniTrack: { width: 32, height: 16, borderRadius: 8 },
-  miniKnob: { position: 'absolute', top: 2, width: 12, height: 12, borderRadius: 6, backgroundColor: '#fff', elevation: 1 },
-  lockCard: { alignItems: 'center', gap: 8, paddingVertical: 16, paddingHorizontal: 12, backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: '#eef0f3' },
-  lockIcon: { width: 32, height: 32, borderRadius: 8, backgroundColor: '#f1f6fd', alignItems: 'center', justifyContent: 'center' },
-  lockText: { fontSize: 13, lineHeight: 18, fontFamily: fonts.semibold, color: '#14181f', textAlign: 'center' },
-  lockGrid: { flexDirection: 'row', flexWrap: 'wrap', alignSelf: 'stretch', rowGap: 6, paddingHorizontal: 8, marginTop: 2 },
-  lockCell: { width: '50%', flexDirection: 'row', alignItems: 'center', gap: 6 },
-  lockSwatch: { width: 24, alignItems: 'flex-start' },
-  lockItem: { flexShrink: 1, fontSize: 11, color: '#9aa1ab', fontFamily: fonts.regular },
-  lockBtn: { borderRadius: 8, paddingHorizontal: 18, paddingVertical: 8, marginTop: 6 },
-  lockBtnText: { fontSize: 13, fontFamily: fonts.bold, color: '#fff' },
 
   labelRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 4 },
   label: { fontSize: 10, fontFamily: fonts.bold, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: 2 },

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Animated, Easing, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Sharing from 'expo-sharing';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AlertCircle, FolderDown, X } from 'lucide-react-native';
@@ -9,17 +9,17 @@ import { usePresence } from '@/components/ui';
 import { reportJob, useReportJob, type ReportState } from './reportJob';
 
 /**
- * Card above the nav bar for the "Get report" PDF: generating (moving bar, Cancel), saved
- * (Open / Share, closes by itself after 6s), or failed (Retry / Upgrade).
+ * Card above the nav bar for the "Get report" PDF: generating (Fetching records → Building PDF → Saving, Cancel),
+ * saved (Open / Share, closes by itself after 9s), or failed (Retry / Upgrade to Pro).
  * It sits on the screen, not in the map popup: a map Marker takes only one tap for the whole card.
  */
 
-const AUTO_CLOSE_MS = 6000;
+const AUTO_CLOSE_MS = 9000;
 const SWIPE_OUT = 90;
 
 const ERROR_TEXT: Record<string, string> = {
   DOWNLOAD_FAILED: "Couldn't generate the report",
-  REQUIRES_PLAN: "Your plan doesn't include reports",
+  REQUIRES_PLAN: 'Reports need the Pro plan',
   FREE_TRIAL_EXPIRED: 'Your free trial has ended',
 };
 
@@ -85,14 +85,14 @@ function Running({ job }: { job: Extract<ReportState, { status: 'running' }> }) 
       <View style={s.row}>
         <ActivityIndicator size="small" color={BLUE} />
         <View style={s.texts}>
-          <Text style={s.title}>Generating report</Text>
+          <Text style={s.title}>{job.slow ? 'Still working…' : 'Generating report'}</Text>
           <Text style={s.sub} numberOfLines={1}>
             {job.slow ? 'This is taking longer than usual' : `${job.label} · usually 10–20 sec`}
           </Text>
         </View>
         {!job.slow && <TextButton label="Cancel" onPress={reportJob.cancel} inline />}
       </View>
-      <MovingBar />
+      <Steps step={job.step} />
       {job.slow && (
         <View style={s.actions}>
           <TextButton label="Keep waiting" onPress={reportJob.keepWaiting} />
@@ -172,28 +172,26 @@ function Failed({ job }: { job: Extract<ReportState, { status: 'error' }> }) {
       </View>
       <View style={s.actions}>
         {locked
-          ? <TextButton label="Upgrade" strong onPress={() => { reportJob.dismiss(); events.openPayment.emit(); }} />
+          ? <TextButton label="Upgrade to Pro" strong onPress={() => { reportJob.dismiss(); events.openPayment.emit(); }} />
           : <TextButton label="Retry" strong onPress={reportJob.retry} />}
       </View>
     </>
   );
 }
 
-/** Indeterminate progress: a segment sliding across the track (the server sends no progress) */
-function MovingBar() {
-  const [w, setW] = useState(0);
-  const [t] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    const loop = Animated.loop(Animated.timing(t, { toValue: 1, duration: 1300, easing: Easing.inOut(Easing.ease), useNativeDriver: true }));
-    loop.start();
-    return () => loop.stop();
-  }, [t]);
-  const seg = w * 0.35;
+const STEPS = ['Fetching records', 'Building PDF', 'Saving'];
+
+/** Three labelled bars (design): the current step blue and bold, done steps dark, the rest grey */
+function Steps({ step }: { step: 0 | 1 | 2 }) {
   return (
-    <View style={s.track} onLayout={(e) => setW(e.nativeEvent.layout.width)}>
-      {w > 0 && (
-        <Animated.View style={[s.segment, { width: seg, transform: [{ translateX: t.interpolate({ inputRange: [0, 1], outputRange: [-seg, w] }) }] }]} />
-      )}
+    <View style={s.steps}>
+      {STEPS.map((label, i) => (
+        <View key={label} style={{ flex: 1, gap: 5 }}>
+          <View style={[s.stepBar, { backgroundColor: i <= step ? BLUE : '#e6e9ee' }]} />
+          <Text numberOfLines={1} style={[s.stepText,
+            i === step ? { color: BLUE, fontFamily: fonts.bold } : { color: i < step ? '#14181f' : '#9aa1ab' }]}>{label}</Text>
+        </View>
+      ))}
     </View>
   );
 }
@@ -231,9 +229,10 @@ const s = StyleSheet.create({
   iconBox: { width: 36, height: 36, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: '#eef3fb' },
   pdfIcon: { width: 32, height: 38, borderRadius: 5, alignItems: 'center', justifyContent: 'flex-end', paddingBottom: 5, backgroundColor: '#fdeaea' },
   pdfText: { fontSize: 9, fontFamily: fonts.extrabold, color: '#e3262d', includeFontPadding: false },
-  track: { height: 4, borderRadius: 2, backgroundColor: '#e6eefa', overflow: 'hidden' },
-  segment: { position: 'absolute', top: 0, bottom: 0, borderRadius: 2, backgroundColor: BLUE },
   actions: { flexDirection: 'row', gap: 10 },
+  steps: { flexDirection: 'row', gap: 6 },
+  stepBar: { height: 4, borderRadius: 2 },
+  stepText: { fontSize: 11, fontFamily: fonts.semibold },
   btn: {
     flex: 1, height: 40, paddingHorizontal: 14, borderRadius: 10, alignItems: 'center', justifyContent: 'center',
     borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#fff',

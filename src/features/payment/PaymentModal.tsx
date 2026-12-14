@@ -7,6 +7,7 @@ import { onPaymentConfirmed, savePendingPayment, verifyPayment, type PaymentProo
 import { loadMobile } from '@/lib/storage';
 import { isPlanActive, PLANS, type Plan } from '@/lib/plans';
 import { useAuth } from '@/auth/AuthContext';
+import type { PlanPick } from '@/lib/events';
 import { RazorpayCheckout, type RazorpayOptions } from './RazorpayCheckout';
 
 // plotmitrafront PaymentModal.jsx + ProPlanCard.jsx
@@ -14,12 +15,22 @@ import { RazorpayCheckout, type RazorpayOptions } from './RazorpayCheckout';
 type Order = { key_id: string; amount: number; currency: string; order_id: string };
 const UNCONFIRMED_MSG = "Your payment was received but we couldn't confirm it yet. Tap Try again.";
 
-export function PaymentModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+export function PaymentModal({ visible, initialPlan = 'pro', onClose, onPaid }: {
+  visible: boolean;
+  /** Plan selected on open: 'basic' from a Basic feature's Upgrade (owners, rates, Elevation, Satellite history) */
+  initialPlan?: PlanPick;
+  onClose: () => void;
+  /** Payment confirmed: the map shows "🎉 Payment successful! Welcome to …!" */
+  onPaid?: (planName: string) => void;
+}) {
   const { user, isLoggedIn, refreshUser } = useAuth();
   const [cycle, setCycle] = useState<'monthly' | 'yearly'>('yearly');
   // Pro is listed first and picked by default (monthly and yearly); the user can still pick another
   const proOf = (c: 'monthly' | 'yearly') => PLANS[c].find((p) => p.isPro) ?? null;
-  const [selected, setSelected] = useState<Plan | null>(() => proOf('yearly'));
+  // Basic when asked for (and not already the user's plan), else Pro
+  const pickOf = (c: 'monthly' | 'yearly') =>
+    (initialPlan === 'basic' && user?.plan_name !== 'Basic' ? PLANS[c].find((p) => p.name === 'Basic') : null) ?? proOf(c);
+  const [selected, setSelected] = useState<Plan | null>(() => pickOf('yearly'));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
@@ -39,7 +50,7 @@ export function PaymentModal({ visible, onClose }: { visible: boolean; onClose: 
   }, [isLoggedIn]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (visible) { setSelected(proOf(cycle)); setError(unconfirmed ? UNCONFIRMED_MSG : null); setSuccess(false); setBought(null); setLoading(false); } }, [visible]);
+  useEffect(() => { if (visible) { setSelected(pickOf(cycle)); setError(unconfirmed ? UNCONFIRMED_MSG : null); setSuccess(false); setBought(null); setLoading(false); } }, [visible]);
 
   // Shown in this order: Pro, Basic, Free
   const ORDER = { Pro: 0, Basic: 1, Free: 2 } as const;
@@ -75,6 +86,9 @@ export function PaymentModal({ visible, onClose }: { visible: boolean; onClose: 
     setBought(plan);
     setSuccess(true);
     refreshUser();
+    if (plan) onPaid?.(plan.name);
+    // Design: Basic closes straight to the map (with the message); Pro shows "Your Plan"
+    if (plan?.name === 'Basic') onClose();
   };
 
   // The background retry (app start / return) confirmed the waiting payment: drop "Try again".

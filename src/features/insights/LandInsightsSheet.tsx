@@ -1,30 +1,32 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Keyboard, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import {
-  Bookmark, ChevronDown, ChevronLeft, ChevronRight, Copy, FileDown, Grid2x2Check, House, IndianRupee, Landmark, Layers, Lightbulb, Lock, Share2, TriangleAlert, User, X,
+  Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, FileDown, Grid2x2Check, House, IndianRupee, Landmark, Layers, Lightbulb, Lock, Share2, TriangleAlert, User, X,
 } from 'lucide-react-native';
-import { C, Handle, Sheet, useToast } from '@/components/ui';
+import { C, Handle, Sheet, useBackClose, useToast } from '@/components/ui';
 import { Gradient } from '@/components/Gradient';
 import Svg, { Circle as SvgCircle, Path } from 'react-native-svg';
-import { isLockError } from '@/lib/planRequest';
+import { cachedFile, isLockError } from '@/lib/planRequest';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
 import { parcelKey, parcelPlace, type Parcel } from '@/lib/types';
+import { defaultBookmarkName } from '@/lib/bookmarks';
 import { useCachedRequest } from '@/lib/useCachedRequest';
 import * as Clipboard from 'expo-clipboard';
 import { fmtArea } from '@/features/tools/MeasureTool';
 import { reportJob, useReportJob } from '@/features/plot/reportJob';
 import { useAuth } from '@/auth/AuthContext';
+import { isActivePro } from '@/lib/plans';
 import { useMapState } from '@/map/MapContext';
 import { googleMapsLink } from '@/features/plot/ShareLocationCard';
 import { useSaveParcel } from '@/features/plot/useSaveParcel';
 import { ClassicOwners, ClassicRates, ClassicRisks, useZone } from './ClassicPanels';
 import { estimate, fmtLakh, OwnersList, pickRate, RatesPanel, rateText, RisksList, shortYear } from './PlotPanels';
 import {
-  fetchOwnerCount, fetchRates, fetchRisks, financialYears, ownerCountKey, parcelInfo, pointGeometry, ratesKey, risksKey,
+  fetchOwnerCount, fetchRates, fetchRisks, financialYears, ownerCountKey, ownersKey, parcelInfo, pointGeometry, ratesKey, risksKey,
   type Geometry, type ParcelInfo,
 } from './requests';
 import { inDegrees, parseKml, type KmlFeature } from './kml';
@@ -44,29 +46,61 @@ export function LandInsightsSheet({ visible, onClose, onHeight, area = null, onP
   const m = useMapState();
   const insets = useSafeAreaInsets();
   const parcel = m.selectedParcel;
-  // Save / Share live in the header (icon buttons) and act directly — no name box or share card
+  // Save / Share are header icon buttons; Save opens the name bar, Share the share menu (design)
   const showActions = isLoggedIn && !!parcel;
   // A selected plot (logged in): the design's plot layout — "Gut 260" header, summary cards, Generate report
   const plotView = isLoggedIn && !!parcel;
   const toast = useToast();
+  // Save plot: the name bar under the header (design); closed for another plot or when the sheet closes
+  const [naming, setNaming] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [namingFor, setNamingFor] = useState<{ parcel: Parcel | null; visible: boolean }>({ parcel, visible });
+  if (namingFor.parcel !== parcel || namingFor.visible !== visible) {
+    setNamingFor({ parcel, visible });
+    setNaming(false); setSharing(false);
+  }
+  const showNaming = naming && showActions && visible;
+  // Back closes the name bar first (the sheet's own back handler was added earlier)
+  useBackClose(showNaming, () => setNaming(false));
+  // Share menu under the header (design): Share location / Open report PDF
+  const showSharing = sharing && showActions && visible && !showNaming;
+  useBackClose(showSharing, () => setSharing(false));
+  // Edge-to-edge Android doesn't resize the window: lift the sheet above the keyboard while typing the name
+  const [kbH, setKbH] = useState(0);
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', (e) => setKbH(e.endCoordinates.height));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKbH(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
+  const headerProps = {
+    sharing: showSharing,
+    onShare: () => { setNaming(false); setSharing((v) => !v); },
+    onSaveNew: () => { setSharing(false); setNaming(true); },
+    onRemoved: () => { setNaming(false); toast.show('Removed from saved plots'); },
+  };
 
   return (
-    <Sheet visible={visible} onClose={onClose} bottom={0} maxHeight="70%" backdrop={false} zIndex={60} elevation={20} onHeight={onHeight}
+    <Sheet visible={visible} onClose={onClose} bottom={showNaming ? kbH : 0} maxHeight="70%" backdrop={false} zIndex={60} elevation={20} onHeight={onHeight}
       style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#f3f4f6' }}>
       {/* White header with a divider (PlotMitra Prototype v2) */}
       <Handle />
-      {plotView ? <PlotHeader parcel={parcel!} onClose={onClose} /> : (
+      {plotView ? <PlotHeader parcel={parcel!} onClose={onClose} {...headerProps} /> : (
       <View style={s.header}>
         <View style={s.headLeft}>
           <Lightbulb size={20} color="#4a5260" strokeWidth={2} />
           <Text style={s.headTitle}>Land Insights</Text>
         </View>
         <View style={s.headRight}>
-          {showActions && <HeaderActions parcel={parcel!} />}
+          {showActions && <HeaderActions parcel={parcel!} {...headerProps} />}
           <Pressable onPress={onClose} hitSlop={10} accessibilityLabel="Close" style={s.closeBtn}><X size={20} color="#4a5260" strokeWidth={2} /></Pressable>
         </View>
       </View>
       )}
+      {showNaming && (
+        <NameBar parcel={parcel!} onCancel={() => setNaming(false)}
+          onSaved={() => { setNaming(false); toast.show('Plot saved'); }} />
+      )}
+      {showSharing && <ShareBar parcel={parcel!} onDone={() => setSharing(false)} />}
       <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 12, paddingTop: plotView ? 12 : 8, paddingBottom: plotView ? 12 : 12 + insets.bottom, gap: 12 }} keyboardShouldPersistTaps="handled">
         {!isLoggedIn ? (
           <LoginGate text="Please login to view land insights" items={['Owner Info', 'Ready Reckoner Rate', 'Affected Layer']}
@@ -79,24 +113,27 @@ export function LandInsightsSheet({ visible, onClose, onHeight, area = null, onP
   );
 }
 
+type SaveHandlers = { onSaveNew: () => void; onRemoved: () => void; sharing: boolean; onShare: () => void };
+
 /** Bookmark + Share icon buttons in the header.
- *  Bookmark: one tap saves with the default name (village + gut), tap again removes it.
- *  Share: the phone's share menu with the plot's Google Maps link. */
-function HeaderActions({ parcel, big }: { parcel: Parcel; big?: boolean }) {
+ *  Bookmark: not saved → the name bar opens (onSaveNew); saved → removed at once ("Removed from saved plots").
+ *  Share: opens / closes the share menu under the header (ShareBar). */
+function HeaderActions({ parcel, big, onSaveNew, onRemoved, sharing, onShare }: { parcel: Parcel; big?: boolean } & SaveHandlers) {
+  const { isLoggedIn } = useAuth();
   const { saved, saving, toggle } = useSaveParcel(parcel);
-  const share = () => {
-    const { lat, lng } = parcel.coordinates;
-    Share.share({ message: googleMapsLink(lat, lng), title: 'Plot location' }).catch(() => {});
+  const onBookmark = async () => {
+    if (!isLoggedIn || !saved) { if (isLoggedIn) onSaveNew(); else toggle(); return; }
+    if ((await toggle()) === false) onRemoved();
   };
   return (
     <>
-      <Pressable onPress={() => toggle()} disabled={saving} accessibilityLabel={saved ? 'Remove bookmark' : 'Save plot'}
+      <Pressable onPress={onBookmark} disabled={saving} accessibilityLabel={saved ? 'Remove bookmark' : 'Save plot'}
         style={({ pressed }) => [s.iconBtn, big && s.iconBtnBig, (saved || pressed) && s.iconBtnOn, saving && { opacity: 0.6 }]}>
         <Bookmark size={big ? 18 : 16} color={big && !saved ? '#374151' : '#0b4aa2'} fill={saved ? '#0b4aa2' : 'none'} strokeWidth={2} />
       </Pressable>
-      <Pressable onPress={share} accessibilityLabel="Share location"
-        style={({ pressed }) => [s.iconBtn, big && s.iconBtnBig, pressed && s.iconBtnOn]}>
-        <Share2 size={big ? 18 : 16} color="#374151" strokeWidth={2} />
+      <Pressable onPress={onShare} accessibilityLabel="Share" accessibilityState={{ expanded: sharing }}
+        style={({ pressed }) => [s.iconBtn, big && s.iconBtnBig, pressed && s.iconBtnOn, sharing && s.shareOpen]}>
+        <Share2 size={big ? 18 : 16} color={sharing ? '#0b4aa2' : '#374151'} strokeWidth={2} />
       </Pressable>
     </>
   );
@@ -201,13 +238,14 @@ function InsightBlocks({ info, geometry, zone = true, mhAuthority }: {
   info: ParcelInfo | null; geometry: Geometry | null; zone?: boolean; mhAuthority?: Parcel['authority'];
 }) {
   const upgrade = () => events.openPayment.emit();
+  const upgradeBasic = () => events.openPayment.emit('basic');
   return (
     <View style={{ gap: 8 }}>
       {zone && <AuthorityCard info={info} geometry={geometry} mhAuthority={mhAuthority} onUpgrade={upgrade} />}
       {zone && <ZoneCard geometry={geometry} onUpgrade={upgrade} />}
       {/* Old (Play Store) look inside the accordions; the Insights page keeps the new panels */}
-      <Accordion title="Owner Info" icon="👤"><ClassicOwners info={info} onUpgrade={upgrade} /></Accordion>
-      <Accordion title="Ready Reckoner Rate" icon="📊"><ClassicRates info={info} onUpgrade={upgrade} /></Accordion>
+      <Accordion title="Owner Info" icon="👤"><ClassicOwners info={info} onUpgrade={upgradeBasic} /></Accordion>
+      <Accordion title="Ready Reckoner Rate" icon="📊"><ClassicRates info={info} onUpgrade={upgradeBasic} /></Accordion>
       <Accordion title="Affected Layer" icon="🗂️"><ClassicRisks geometry={geometry} onUpgrade={upgrade} /></Accordion>
     </View>
   );
@@ -226,8 +264,70 @@ function usePlotArea(parcel: Parcel) {
   return m.selectedShape?.key === parcel && m.selectedShape.areaM2 ? m.selectedShape.areaM2 : null;
 }
 
+/** "Save plot" name bar under the header: name box (default "Gut 260, Pirangut", selected), Cancel / Save */
+function NameBar({ parcel, onCancel, onSaved }: { parcel: Parcel; onCancel: () => void; onSaved: () => void }) {
+  const { saving, toggle } = useSaveParcel(parcel);
+  const [name, setName] = useState(() => defaultBookmarkName(parcel));
+  const save = async () => {
+    if (saving) return;
+    if ((await toggle(name)) === true) onSaved();
+  };
+  return (
+    <View style={s.nameBar}>
+      <Text style={s.nameLabel}>Save plot as</Text>
+      <TextInput value={name} onChangeText={setName} autoFocus selectTextOnFocus maxLength={60}
+        placeholder={defaultBookmarkName(parcel)} placeholderTextColor="#9aa1ab" returnKeyType="done" onSubmitEditing={save}
+        style={s.nameInput} />
+      <View style={s.nameActions}>
+        <Pressable onPress={onCancel} style={({ pressed }) => [s.nameBtn, s.nameCancel, pressed && { backgroundColor: '#f5f6f8' }]}>
+          <Text style={s.nameCancelText}>Cancel</Text>
+        </Pressable>
+        <Pressable onPress={save} disabled={saving} style={({ pressed }) => [s.nameBtn, s.nameSave, (pressed || saving) && { opacity: 0.85 }]}>
+          {saving ? <ActivityIndicator size="small" color="#fff" /> : <Text style={s.nameSaveText}>Save</Text>}
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+/** Share menu under the header (design): Share location (phone's share menu, Google Maps link) and
+ *  Open report PDF (this plot's report, once it has been generated; greyed out before that) */
+function ShareBar({ parcel, onDone }: { parcel: Parcel; onDone: () => void }) {
+  // Same file name as the report job writes to the app's cache
+  const [pdf] = useState(() => cachedFile(`Gut_${parcel.gut}_${parcel.village}_${parcel.taluka}.pdf`));
+  const shareLocation = () => {
+    const { lat, lng } = parcel.coordinates;
+    Share.share({ message: googleMapsLink(lat, lng), title: 'Plot location' }).catch(() => {});
+    onDone();
+  };
+  const openPdf = async () => {
+    if (!pdf) return;
+    try { await pdf.preview({ mimeType: 'application/pdf', title: pdf.name }); } catch { /* no viewer */ }
+    onDone();
+  };
+  return (
+    <View style={s.shareBar}>
+      <Pressable onPress={shareLocation} style={({ pressed }) => [s.shareRow, pressed && { backgroundColor: '#eef3fb' }]}>
+        <Share2 size={16} color="#0b4aa2" strokeWidth={2} />
+        <View style={{ flex: 1 }}>
+          <Text style={s.shareTitle}>Share location</Text>
+          <Text style={s.shareSub}>Google Maps link to this plot</Text>
+        </View>
+      </Pressable>
+      <Pressable onPress={openPdf} disabled={!pdf}
+        style={({ pressed }) => [s.shareRow, s.shareRowSep, !pdf && { opacity: 0.5 }, pressed && { backgroundColor: '#eef3fb' }]}>
+        <FileDown size={16} color="#0b4aa2" strokeWidth={2} />
+        <View style={{ flex: 1 }}>
+          <Text style={s.shareTitle}>Open report PDF</Text>
+          <Text style={s.shareSub}>{pdf ? 'Opens in your PDF viewer' : 'Generate the report first'}</Text>
+        </View>
+      </Pressable>
+    </View>
+  );
+}
+
 /** "Gut 260" over "Pirangut · Mulshi · Pune · 0.42 ha", square Bookmark / Share, grey round ✕ */
-function PlotHeader({ parcel, onClose }: { parcel: Parcel; onClose: () => void }) {
+function PlotHeader({ parcel, onClose, ...save }: { parcel: Parcel; onClose: () => void } & SaveHandlers) {
   const areaM2 = usePlotArea(parcel);
   const sub = [parcelPlace(parcel), areaM2 ? fmtArea(areaM2) : null].filter(Boolean).join(' · ');
   return (
@@ -236,7 +336,7 @@ function PlotHeader({ parcel, onClose }: { parcel: Parcel; onClose: () => void }
         <Text style={s.plotTitle} numberOfLines={1}>Gut {parcel.gut}</Text>
         {!!sub && <Text style={s.plotSub} numberOfLines={1}>{sub}</Text>}
       </View>
-      <HeaderActions parcel={parcel} big />
+      <HeaderActions parcel={parcel} big {...save} />
       <Pressable onPress={onClose} hitSlop={8} accessibilityLabel="Close"
         style={({ pressed }) => [s.plotClose, pressed && { backgroundColor: '#dfe2e7' }]}>
         <X size={18} color="#374151" strokeWidth={2.4} />
@@ -248,6 +348,7 @@ function PlotHeader({ parcel, onClose }: { parcel: Parcel; onClose: () => void }
 /** "Generate report" fixed under the cards: the same report as the plot card's PDF button */
 function GenerateReport({ parcel, bottomInset }: { parcel: Parcel; bottomInset: number }) {
   const job = useReportJob();
+  const { user } = useAuth();
   const key = parcelKey(parcel);
   const running = job.status === 'running' && job.key === key;
   const busy = job.status === 'running' || job.status === 'needFolder';
@@ -257,7 +358,7 @@ function GenerateReport({ parcel, bottomInset }: { parcel: Parcel; bottomInset: 
     reportJob.start({
       key, label: `Gut ${parcel.gut}${place ? `, ${place}` : ''}`,
       gut: parcel.gut, village: parcel.village, taluka: parcel.taluka, district: parcel.district,
-    });
+    }, isActivePro(user));
   };
   return (
     <View style={[s.genWrap, { paddingBottom: 12 + bottomInset }]}>
@@ -282,6 +383,8 @@ function ParcelView({ parcel, onToast }: { parcel: Parcel; onToast: (msg: string
   const info = useMemo(() => parcelInfo(parcel), [parcel]);
   const areaM2 = usePlotArea(parcel);
   const upgrade = () => events.openPayment.emit();
+  // Owners and rates are Basic features: their Upgrade selects Basic (design)
+  const upgradeBasic = () => events.openPayment.emit('basic');
   // One card open at a time (design)
   const [open, setOpen] = useState<CardKey | null>(null);
   const toggle = (k: CardKey) => setOpen((o) => (o === k ? null : k));
@@ -306,10 +409,21 @@ function ParcelView({ parcel, onToast }: { parcel: Parcel; onToast: (msg: string
   const rate = rates.data ? pickRate(rates.data, picked) : null;
   const total = estimate(rate, areaM2);
   const rateLocked = !!rates.error && isLockError(rates.error);
+  // Owners: locked once the owners list answers "plan required" for this plot (the count alone is no plan use)
+  const [ownersLockedFor, setOwnersLockedFor] = useState<string | null>(null);
+  const oKey = ownersKey(info);
+  const ownersLocked = !!oKey && ownersLockedFor === oKey;
 
+  // Design: "Coordinates copied", and the copy icon is a green ✓ for 1.5 s
+  const [copied, setCopied] = useState(false);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current); }, []);
   const copyCoords = async () => {
     await Clipboard.setStringAsync(coordText(c.lat, c.lng));
-    onToast('Copied');
+    onToast('Coordinates copied');
+    setCopied(true);
+    if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    copiedTimer.current = setTimeout(() => setCopied(false), 1500);
   };
 
   return (
@@ -339,7 +453,7 @@ function ParcelView({ parcel, onToast }: { parcel: Parcel; onToast: (msg: string
 
       {/* While another year loads, the card keeps its place and the panel shows the loading (year chips stay) */}
       <InsightCard icon={IndianRupee} label="Ready Reckoner Rate" open={open === 'rate'} onPress={() => toggle('rate')}
-        loading={rates.loading && open !== 'rate'} locked={rateLocked && open !== 'rate'} tier="BASIC" onUpgrade={upgrade}
+        loading={rates.loading && open !== 'rate'} locked={rateLocked && open !== 'rate'} tier="BASIC" onUpgrade={upgradeBasic}
         failed={!!rates.error && !rateLocked && open !== 'rate'}
         value={rates.loading ? <Text style={[s.cardValue, s.cardNone, { fontSize: 14 }]}>Loading…</Text>
           : rates.error ? <Text style={[s.cardValue, s.cardNone, { fontSize: 14 }]}>{rateLocked ? 'Locked' : 'Not available'}</Text>
@@ -353,16 +467,16 @@ function ParcelView({ parcel, onToast }: { parcel: Parcel; onToast: (msg: string
           </Text>
         ) : !rates.loading && rates.data ? <Text style={s.cardSub}>for {shortYear(year)}</Text> : null}>
         <RatesPanel years={years} year={year} onYear={changeYear} data={rates.data} loading={rates.loading} error={rates.error}
-          picked={picked} onPick={setPicked} areaM2={areaM2} onUpgrade={upgrade} />
+          picked={picked} onPick={setPicked} areaM2={areaM2} onUpgrade={upgradeBasic} />
       </InsightCard>
 
       <InsightCard icon={User} label="Who owns it?" open={open === 'owner'} onPress={() => toggle('owner')}
-        loading={ownerCount.loading}
+        loading={ownerCount.loading} locked={ownersLocked} tier="BASIC" onUpgrade={upgradeBasic}
         value={ownerCount.data ? (
           <Text style={[s.cardValue, !owners && s.cardNone]}>{owners ? `${owners} owner${owners > 1 ? 's' : ''}` : 'No records'}</Text>
           // No number (count not available): the list still opens from the card
         ) : ownerCount.error ? <Text style={[s.cardValue, s.cardNone, { fontSize: 14 }]}>Tap to view</Text> : null}>
-        <OwnersList info={info} onUpgrade={upgrade} />
+        <OwnersList info={info} onUpgrade={upgradeBasic} onLocked={() => setOwnersLockedFor(oKey)} />
       </InsightCard>
 
       <InsightCard icon={Grid2x2Check} label="Nearby sanctioned layouts" onPress={() => onToast('Coming soon')}
@@ -371,7 +485,7 @@ function ParcelView({ parcel, onToast }: { parcel: Parcel; onToast: (msg: string
       {/* The plot's point, tap to copy (design) */}
       <Pressable onPress={copyCoords} hitSlop={6} accessibilityLabel="Copy coordinates" style={({ pressed }) => [s.coords, pressed && { opacity: 0.6 }]}>
         <Text style={s.coordsText}>{coordText(c.lat, c.lng)}</Text>
-        <Copy size={12} color="#6b7380" strokeWidth={2} />
+        {copied ? <Check size={12} color="#22c55e" strokeWidth={2.6} /> : <Copy size={12} color="#6b7380" strokeWidth={2} />}
       </Pressable>
     </View>
   );
@@ -685,6 +799,12 @@ const s = StyleSheet.create({
   headRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   iconBtn: { width: 28, height: 28, borderRadius: 8, borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
   iconBtnOn: { backgroundColor: '#f1f6fd', borderColor: '#cfdcf0' },
+  shareOpen: { backgroundColor: '#f1f6fd', borderColor: '#6b93cf' },
+  shareBar: { marginHorizontal: 12, marginTop: 8, borderRadius: 12, borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#f5f8fd', overflow: 'hidden' },
+  shareRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 11 },
+  shareRowSep: { borderTopWidth: 1, borderTopColor: '#e3eaf5' },
+  shareTitle: { fontSize: 13, fontFamily: fonts.semibold, color: '#14181f' },
+  shareSub: { fontSize: 11, fontFamily: fonts.regular, color: '#6b7380', marginTop: 1 },
   closeBtn: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
   auth: { borderWidth: 1, borderColor: '#cfdcf0', borderRadius: 16, padding: 14, gap: 12, overflow: 'hidden' },
   authTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
@@ -776,4 +896,13 @@ const s = StyleSheet.create({
   genText: { fontSize: 15, fontFamily: fonts.bold, color: '#fff' },
   coords: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 6 },
   coordsText: { fontSize: 11, fontFamily: 'monospace', color: '#6b7380' },
+  nameBar: { marginHorizontal: 12, marginTop: 8, padding: 12, gap: 8, borderRadius: 12, borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#f5f8fd' },
+  nameLabel: { fontSize: 12, fontFamily: fonts.semibold, color: '#4a5260' },
+  nameInput: { height: 42, borderRadius: 10, borderWidth: 1, borderColor: '#d5dae2', backgroundColor: '#fff', paddingHorizontal: 12, fontSize: 14, color: '#14181f', fontFamily: fonts.semibold },
+  nameActions: { flexDirection: 'row', gap: 8 },
+  nameBtn: { flex: 1, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  nameCancel: { borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#fff' },
+  nameCancelText: { fontSize: 13.5, fontFamily: fonts.semibold, color: '#14181f' },
+  nameSave: { backgroundColor: '#0b4aa2' },
+  nameSaveText: { fontSize: 13.5, fontFamily: fonts.bold, color: '#fff' },
 });

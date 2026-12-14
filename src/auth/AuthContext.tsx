@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 import { authApi, getValidAccessToken, refreshAccessToken, setSessionExpiredHandler, type UserProfile } from '@/lib/api';
-import { clearAuth, clearWelcomeSeen, getCurrentAccessToken, markWelcomeSeen, isWelcomeSeen, loadTokens, onAccessTokenChange, saveMobile, saveTokens, tokenExpiry } from '@/lib/storage';
+import { clearAuth, clearWelcomeSeen, getCurrentAccessToken, markWelcomeSeen, loadTokens, onAccessTokenChange, saveMobile, saveTokens, tokenExpiry } from '@/lib/storage';
 import { clearBookmarkCache, prefetchBookmarks } from '@/lib/bookmarks';
 import { clearRequestCache } from '@/lib/useCachedRequest';
 import { hydrateKv } from '@/lib/kv';
@@ -64,7 +64,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         } else {
           // Only a login that is really gone forgets the map; offline renewal failures keep it
           if (!tokens || dead) clearSession();
-          setShowWelcome(tokens ? true : !(await isWelcomeSeen()));
+          // Design: every start while logged out opens on Welcome (then "Explore the map")
+          setShowWelcome(true);
         }
       } catch {
         // storage failed: start logged out instead of hanging on the splash

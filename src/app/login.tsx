@@ -11,10 +11,9 @@ import {
   TextInput,
   type TextInputInstance,
   View,
-  useWindowDimensions,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/auth/AuthContext';
 import { OtpInput, type OtpInputHandle } from '@/components/OtpInput';
@@ -23,6 +22,7 @@ import { ConsentForm } from '@/features/consent/TermsConsentCard';
 import { ApiError, authApi } from '@/lib/api';
 import { BRAND_BLUE, OTP_LENGTH, OTP_RESEND_SECONDS } from '@/lib/config';
 import { acceptConsent, getConsent } from '@/lib/consentApi';
+import { events } from '@/lib/events';
 import { fonts } from '@/lib/fonts';
 import { saveTokens } from '@/lib/storage';
 
@@ -32,8 +32,9 @@ type Tokens = { access: string; refresh: string };
 
 export default function Login() {
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
   const { completeLogin } = useAuth();
+  // ?next=account: opened from the profile button, so the Account page opens after login
+  const { next } = useLocalSearchParams<{ next?: string }>();
 
   // mobile → otp → terms (only when the server says this user hasn't accepted yet) → map
   const [step, setStep] = useState<'mobile' | 'otp' | 'terms'>('mobile');
@@ -42,7 +43,7 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [timer, setTimer] = useState(0);
-  const [focused, setFocused] = useState(false);
+  const [resent, setResent] = useState(false);
   // Verified login waiting for the Terms step, and the user's earlier offers choice from the server
   const [pendingLogin, setPendingLogin] = useState<Tokens | null>(null);
   const [marketing, setMarketing] = useState(false);
@@ -96,6 +97,8 @@ export default function Login() {
       await authApi.sendOtp(mobile);
       setTimer(OTP_RESEND_SECONDS);
       otpRef.current?.focus();
+      setResent(true);
+      setTimeout(() => setResent(false), 2000);
     } catch (e) {
       setError(msg(e, 'Could not resend OTP. Try again.'));
     } finally {
@@ -140,6 +143,7 @@ export default function Login() {
   const finishLogin = async (tokens: Tokens) => {
     await completeLogin(mobile, tokens.access, tokens.refresh);
     close();
+    events.loggedIn.emit({ mobile, account: next === 'account' });
   };
 
   /** Terms step → Continue: sent to the server (or kept on the phone and sent at the next app open), then the map */
@@ -152,10 +156,16 @@ export default function Login() {
   return (
     <KeyboardAvoidingView behavior="padding" style={styles.overlay}>
       <ScrollView
-        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + height * 0.1, paddingBottom: insets.bottom + 20 }]}
+        contentContainerStyle={[styles.scroll, { paddingTop: insets.top + 76, paddingBottom: insets.bottom + 20 }]}
         keyboardShouldPersistTaps="handled"
         bounces={false}
       >
+        {/* Design: no ✕, a tap on the dimmed map closes login (not on the Terms step, which can't be skipped) */}
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={step === 'terms' || loading ? undefined : close}
+          accessibilityLabel="Close login"
+        />
         <View style={styles.card}>
           {step === 'mobile' ? (
             <View style={styles.section}>
@@ -163,7 +173,7 @@ export default function Login() {
               <Image source={require('../../assets/images/splash-logo.png')} style={styles.logo} resizeMode="contain" />
 
               <View style={{ gap: 6 }}>
-                <View style={[styles.field, focused && styles.fieldFocused, !!error && styles.fieldError]}>
+                <View style={[styles.field, !!error && styles.fieldError]}>
                   <Text style={styles.prefix}>+91</Text>
                   <View style={styles.divider} />
                   <TextInput
@@ -171,8 +181,6 @@ export default function Login() {
                     value={mobile}
                     onChangeText={(t) => { setMobile(t.replace(/\D/g, '').slice(0, 10)); setError(''); }}
                     onSubmitEditing={sendOtp}
-                    onFocus={() => setFocused(true)}
-                    onBlur={() => setFocused(false)}
                     keyboardType="phone-pad"
                     autoComplete="tel-national"
                     textContentType="telephoneNumber"
@@ -208,6 +216,7 @@ export default function Login() {
               <OtpInput ref={otpRef} value={otp} onChange={(v) => { setOtp(v); setError(''); }} onComplete={verify} error={!!error} />
 
               {!!error && <ErrorLine error={error} center />}
+              {resent && !error && <Text style={styles.resent}>OTP sent again</Text>}
 
               <PrimaryButton label="Verify" loading={loading} disabled={otp.length !== OTP_LENGTH} onPress={() => verify()} />
 
@@ -260,7 +269,8 @@ function PrimaryButton({ label, loading, disabled, onPress }: { label: string; l
 }
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(10,6,22,0.85)' },
+  // Design: the map still shows through
+  overlay: { flex: 1, backgroundColor: 'rgba(14,18,28,0.6)' },
   scroll: { flexGrow: 1, paddingHorizontal: 16, alignItems: 'center' },
   card: {
     width: '100%',
@@ -272,20 +282,19 @@ const styles = StyleSheet.create({
   },
   section: { padding: 24, gap: 20 },
   // splash-logo.png has space around the pin: a 130 box shows it ~63×98, as the web's 170px-wide sky-logo
-  logo: { alignSelf: 'center', width: 130, height: 130 },
+  logo: { alignSelf: 'center', width: 130, height: 130, marginBottom: 8 },
   field: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    height: 48,
+    height: 50,
     paddingHorizontal: 14,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#d1d5db',
+    borderColor: BRAND_BLUE,   // design: blue always, red on error
   },
-  fieldFocused: { borderColor: BRAND_BLUE, borderWidth: 2 },
-  fieldError: { borderColor: '#ef4444' },
-  prefix: { fontSize: 16, fontFamily: fonts.semibold, color: '#6b7280' },
+  fieldError: { borderColor: '#e3262d' },
+  prefix: { fontSize: 16, fontFamily: fonts.regular, color: '#6b7280' },
   divider: { width: 1, height: 20, backgroundColor: '#e5e7eb' },
   input: { flex: 1, fontSize: 16, fontFamily: fonts.semibold, color: '#111827', paddingVertical: 0 },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
@@ -294,9 +303,10 @@ const styles = StyleSheet.create({
   backBtn: { width: 36, height: 36, marginLeft: -8, marginTop: -4, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
   title: { fontSize: 20, fontFamily: fonts.semibold, color: '#111827' },
   sub: { fontSize: 14, fontFamily: fonts.regular, color: '#6b7280' },
-  button: { height: 48, borderRadius: 10, backgroundColor: BRAND_BLUE, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  button: { height: 50, borderRadius: 10, backgroundColor: BRAND_BLUE, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   buttonText: { color: '#fff', fontSize: 15, fontFamily: fonts.semibold },
   muted: { fontSize: 14, fontFamily: fonts.regular, color: '#9ca3af', textAlign: 'center' },
   resendRow: { flexDirection: 'row', justifyContent: 'center', gap: 10 },
+  resent: { fontSize: 13, fontFamily: fonts.semibold, color: '#16a34a', textAlign: 'center' },
   link: { fontSize: 14, fontFamily: fonts.semibold, color: BRAND_BLUE },
 });

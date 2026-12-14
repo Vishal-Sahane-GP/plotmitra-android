@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ActivityIndicator, Animated, Modal, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { ChevronLeft, ChevronRight, X } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, History, X } from 'lucide-react-native';
 import { Gradient } from '@/components/Gradient';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
@@ -13,11 +13,17 @@ import { useAuth } from '@/auth/AuthContext';
 import { WAYBACK_CONFIG_URL } from '@/map/layers';
 import { useMapState } from '@/map/MapContext';
 
-// plotmitrafront SatelliteTool.jsx (mobile): date slider under the search bar, gate popup for login / trial
+// Satellite history (PlotMitra Prototype v2): bottom card with the date, "Esri Wayback · release N of M"
+// ("Loading imagery…" while switching), ‹ › and a release slider with year labels; an "Imagery · date" pill
+// on the map. Gate popup for login / trial (plotmitrafront SatelliteTool.jsx).
+
+const BLUE = '#0b4aa2';
 
 const CACHE_KEY = 'wayback_versions_cache_v2';
 const CACHE_TTL_DAYS = 30;
 const DEBOUNCE_MS = 700;
+/** "Loading imagery…" ends after this long even if the map never reports a full frame */
+const LOADING_MAX_MS = 15_000;
 
 type Versions = { yearMap: Record<string, string>; years: string[] };
 
@@ -46,7 +52,6 @@ function loadVersions(): Promise<Versions> {
   return versionsPromise;
 }
 
-const fmtShort = (d: string) => { const [y, m] = d.split('-'); return m ? `${parseInt(m, 10)}/${y.slice(2)}` : d; };
 const fmtFull = (d: string | null) => {
   if (!d) return '';
   const [y, m, day] = d.split('-').map((n) => parseInt(n, 10));
@@ -65,6 +70,8 @@ export function SatelliteTool() {
   // The backend's trial answer for Free users (null = not answered yet)
   const [checked, setChecked] = useState<'ok' | 'expired' | null>(null);
   const [trackW, setTrackW] = useState(0);
+  // The release whose loading gave up (LOADING_MAX_MS)
+  const [timedOut, setTimedOut] = useState<string | null>(null);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Basic/Pro skip the trial check (so buying a plan unlocks the tool at once); Free users wait for the backend
@@ -118,6 +125,13 @@ export function SatelliteTool() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  useEffect(() => {
+    const r = m.waybackRelease;
+    if (!r) return;
+    const t = setTimeout(() => setTimedOut(r), LOADING_MAX_MS);
+    return () => clearTimeout(t);
+  }, [m.waybackRelease]);
+
   const change = (date: string) => {
     setSelected(date);
     if (debounce.current) clearTimeout(debounce.current);
@@ -161,7 +175,7 @@ export function SatelliteTool() {
                     <Text style={s.gateText}>You&apos;ve used your 5 free sessions. Upgrade to continue.</Text>
                   </View>
                   <View style={{ alignSelf: 'stretch', paddingHorizontal: 12, alignItems: 'center', gap: 8 }}>
-                    <Pressable style={[s.gateBtn, { alignSelf: 'stretch' }]} onPress={() => events.openPayment.emit()}>
+                    <Pressable style={[s.gateBtn, { alignSelf: 'stretch' }]} onPress={() => events.openPayment.emit('basic')}>
                       <Gradient from="#f59e0b" to="#d97706" /><Text style={s.gateBtnText}>Upgrade Plan 👑</Text>
                     </Pressable>
                     <Text style={s.gateNote}>Basic & Pro plans available</Text>
@@ -180,64 +194,102 @@ export function SatelliteTool() {
   // The slider's date: the one the user picked, else the latest
   const shown = selected ?? years[years.length - 1] ?? null;
   const idx = shown ? years.indexOf(shown) : -1;
-  const pct = years.length > 1 && idx >= 0 ? idx / (years.length - 1) : 0;
+  const n = years.length;
+  const pos = (i: number) => (n > 1 ? i / (n - 1) : 0);
+  const pct = idx >= 0 ? pos(idx) : 0;
   const fromX = (px: number) => {
-    if (!years.length || trackW <= 0) return;
-    const i = Math.round(Math.max(0, Math.min(1, px / trackW)) * (years.length - 1));
+    if (!n || trackW <= 0) return;
+    const i = Math.round(Math.max(0, Math.min(1, px / trackW)) * (n - 1));
     if (years[i] !== shown) change(years[i]);
   };
-  // Still loading until the map shows the slider's date
-  const loading = !!shown && versions?.yearMap[shown] !== m.waybackRelease;
-  // Date label rides above the pointer, kept inside the track at the ends
-  const labelShift = pct < 0.1 ? 0 : pct > 0.9 ? -1 : -0.5;
+  // "Loading imagery…": the picked date isn't on the map yet (waiting for the pause, or for its tiles),
+  // until MapLibre has drawn a full frame of it, or after 15 s at most
+  const pendingPick = !!shown && versions?.yearMap[shown] !== m.waybackRelease;
+  const drawing = !!m.waybackRelease && m.waybackDrawn !== m.waybackRelease && timedOut !== m.waybackRelease;
+  const loading = pendingPick || drawing;
+  // Ticks: one per release, taller where a new year starts; year labels every 3rd year and the last ('14 '17 …)
+  const yearStarts = years.map((d, i) => i === 0 || years[i - 1].slice(0, 4) !== d.slice(0, 4));
+  const firsts = years.map((d, i) => ({ y: d.slice(0, 4), i })).filter((_, i) => yearStarts[i]);
+  const yearLabels = firsts.filter((_, k) => k % 3 === 0 || k === firsts.length - 1);
+  const KNOB = 20;
 
   return (
-    <View style={[s.wrap, { top: insets.top + 64 }]}>
-      {access === 'checking' ? (
-        <View style={[s.bar, { justifyContent: 'center', paddingVertical: 8, paddingHorizontal: 16 }]}>
-          <ActivityIndicator size="small" color="#3b82f6" />
-          <Text style={s.checking}>Checking access…</Text>
-        </View>
-      ) : (
-        <View style={s.bar}>
-          <Pressable onPress={() => idx > 0 && change(years[idx - 1])} disabled={idx <= 0} hitSlop={8}
-            style={[s.round, { backgroundColor: idx <= 0 ? 'transparent' : 'rgba(0,0,0,0.06)' }]}>
-            <ChevronLeft size={14} color={idx <= 0 ? '#d1d5db' : '#374151'} strokeWidth={3} />
-          </Pressable>
-          <Text style={s.edge}>{fmtShort(years[0] ?? '2014-01-01')}</Text>
-          <View style={{ flex: 1, paddingTop: 10, paddingBottom: 5 }}>
-            <View style={s.track}
-              onLayout={(e: LayoutChangeEvent) => setTrackW(e.nativeEvent.layout.width)}
-              onStartShouldSetResponder={() => true}
-              onMoveShouldSetResponder={() => true}
-              onResponderTerminationRequest={() => false}
-              onResponderGrant={(e) => fromX(e.nativeEvent.locationX)}
-              onResponderMove={(e) => fromX(e.nativeEvent.locationX)}>
-              <View style={s.rail} />
-              <View style={[s.fill, { width: `${pct * 100}%` }]}><Gradient from="#1e40af" to="#3b82f6" horizontal /></View>
-              {trackW > 0 && years.map((y, i) => (
-                <View key={y} pointerEvents="none" style={[s.tick, {
-                  left: (years.length > 1 ? i / (years.length - 1) : 0) * trackW,
-                  backgroundColor: shown && y <= shown ? 'rgba(255,255,255,0.4)' : 'rgba(0,0,0,0.15)',
-                }]} />
-              ))}
-              <View pointerEvents="none" style={[s.pointer, { left: pct * trackW - 6 }]} />
-            </View>
-            {!!shown && trackW > 0 && (
-              <BlinkLabel blink={loading} left={pct * trackW + labelShift * 90}>{fmtFull(shown)}</BlinkLabel>
-            )}
+    <>
+      {/* On the map, under the search bar: the date of the imagery being shown */}
+      {access === 'ok' && !!shown && (
+        <View pointerEvents="none" style={[s.pillWrap, { top: insets.top + 64 }]}>
+          <View style={s.pill}>
+            <History size={12} color="#fff" strokeWidth={2.4} />
+            <Text style={s.pillText}>Imagery · {fmtFull(shown)}</Text>
           </View>
-          <Text style={s.edge}>{fmtShort(years[years.length - 1] ?? '')}</Text>
-          <Pressable onPress={() => idx < years.length - 1 && change(years[idx + 1])} disabled={idx >= years.length - 1} hitSlop={8}
-            style={[s.round, { backgroundColor: idx >= years.length - 1 ? 'transparent' : 'rgba(0,0,0,0.06)' }]}>
-            <ChevronRight size={14} color={idx >= years.length - 1 ? '#d1d5db' : '#374151'} strokeWidth={3} />
-          </Pressable>
-          <Pressable onPress={close} hitSlop={8} style={[s.round, { backgroundColor: 'rgba(0,0,0,0.06)' }]}>
-            <X size={12} color="#9ca3af" strokeWidth={3} />
-          </Pressable>
         </View>
       )}
-    </View>
+
+      <View style={[s.card, { paddingBottom: 12 + insets.bottom }]}>
+        {access === 'checking' ? (
+          <View style={s.checkingRow}>
+            <ActivityIndicator size="small" color={BLUE} />
+            <Text style={s.checking}>Checking access…</Text>
+            <View style={{ flex: 1 }} />
+            <CloseButton onPress={close} />
+          </View>
+        ) : (
+          <>
+            <View style={s.head}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.kicker}>Historical imagery</Text>
+                <Text style={[s.bigDate, loading && { opacity: 0.45 }]}>{shown ? fmtFull(shown) : '—'}</Text>
+                <Text style={s.sub}>{loading ? 'Loading imagery…' : idx >= 0 ? `Esri Wayback · release ${idx + 1} of ${n}` : 'Esri Wayback'}</Text>
+              </View>
+              <CloseButton onPress={close} />
+            </View>
+
+            <View style={s.sliderRow}>
+              <Pressable onPress={() => idx > 0 && change(years[idx - 1])} disabled={idx <= 0} hitSlop={6} accessibilityLabel="Earlier imagery"
+                style={({ pressed }) => [s.step, idx <= 0 && { opacity: 0.4 }, pressed && { backgroundColor: '#f1f3f6' }]}>
+                <ChevronLeft size={16} color="#14181f" strokeWidth={2.4} />
+              </Pressable>
+              <View style={{ flex: 1 }}>
+                <View style={s.track}
+                  onLayout={(e: LayoutChangeEvent) => setTrackW(e.nativeEvent.layout.width)}
+                  onStartShouldSetResponder={() => true}
+                  onMoveShouldSetResponder={() => true}
+                  onResponderTerminationRequest={() => false}
+                  onResponderGrant={(e) => fromX(e.nativeEvent.locationX)}
+                  onResponderMove={(e) => fromX(e.nativeEvent.locationX)}>
+                  <View pointerEvents="none" style={s.rail} />
+                  {trackW > 0 && years.map((y, i) => (i <= idx ? null : (
+                    <View key={y} pointerEvents="none" style={[s.tick, {
+                      left: pos(i) * trackW, top: yearStarts[i] ? 8 : 10, height: yearStarts[i] ? 12 : 8,
+                      backgroundColor: yearStarts[i] ? '#b8c0cc' : '#d5dae2',
+                    }]} />
+                  )))}
+                  <View pointerEvents="none" style={[s.fill, { width: pct * trackW }]} />
+                  {trackW > 0 && <View pointerEvents="none" style={[s.knob, { left: pct * trackW - KNOB / 2 }]} />}
+                </View>
+                <View style={s.years}>
+                  {trackW > 0 && yearLabels.map(({ y, i }) => (
+                    <Text key={y} style={[s.yearText, { left: Math.min(0.96, Math.max(0.04, pos(i))) * trackW - 12 }]}>&apos;{y.slice(2)}</Text>
+                  ))}
+                </View>
+              </View>
+              <Pressable onPress={() => idx < n - 1 && change(years[idx + 1])} disabled={idx >= n - 1} hitSlop={6} accessibilityLabel="Later imagery"
+                style={({ pressed }) => [s.step, idx >= n - 1 && { opacity: 0.4 }, pressed && { backgroundColor: '#f1f3f6' }]}>
+                <ChevronRight size={16} color="#14181f" strokeWidth={2.4} />
+              </Pressable>
+            </View>
+          </>
+        )}
+      </View>
+    </>
+  );
+}
+
+function CloseButton({ onPress }: { onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} hitSlop={8} accessibilityLabel="Close" style={({ pressed }) => [s.close, pressed && { opacity: 0.85 }]}>
+      <X size={16} color="#fff" strokeWidth={2.6} />
+    </Pressable>
   );
 }
 
@@ -266,45 +318,34 @@ function Wiggle({ children }: { children: ReactNode }) {
   );
 }
 
-/** Selected date above the pointer; fades in and out while the imagery is switching */
-function BlinkLabel({ blink, left, children }: { blink: boolean; left: number; children: string }) {
-  const [v] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    if (!blink) { v.setValue(0); return; }
-    const loop = Animated.loop(Animated.timing(v, { toValue: 1, duration: 1000, useNativeDriver: true }));
-    loop.start();
-    return () => loop.stop();
-  }, [blink, v]);
-  return (
-    <Animated.Text numberOfLines={1}
-      style={[s.date, { left, opacity: v.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 0.2, 1] }) }]}>
-      {children}
-    </Animated.Text>
-  );
-}
-
 const s = StyleSheet.create({
-  // web mobile: absolute top 64px, left 14px, right 56px
-  wrap: { position: 'absolute', left: 14, right: 56, zIndex: 40 },
-  bar: {
-    flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 12,
-    backgroundColor: 'rgba(255,255,255,0.95)', borderWidth: 1, borderColor: 'rgba(0,0,0,0.1)', elevation: 8,
-    shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 12, shadowOffset: { width: 0, height: 4 },
+  // Bottom card over the nav bar (design: Satellite history)
+  card: {
+    position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 60, elevation: 20, backgroundColor: '#fff',
+    borderTopLeftRadius: 18, borderTopRightRadius: 18, borderTopWidth: 1, borderColor: '#eef0f3',
+    paddingHorizontal: 14, paddingTop: 12, gap: 10,
+    shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 12, shadowOffset: { width: 0, height: -4 },
   },
-  checking: { fontSize: 11, color: '#6b7280', fontFamily: 'monospace' },
-  round: { width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
-  edge: { fontSize: 11, color: '#9ca3af', fontFamily: 'monospace' },
-  date: { position: 'absolute', top: -6, width: 90, fontSize: 10, color: '#1d4ed8', fontFamily: 'monospace', fontWeight: '700' },
-  track: { height: 20, justifyContent: 'center' },
-  rail: { position: 'absolute', left: 0, right: 0, height: 5, borderRadius: 999, backgroundColor: '#d1d5db' },
-  fill: { position: 'absolute', left: 0, height: 5, borderRadius: 999, overflow: 'hidden' },
-  tick: { position: 'absolute', width: 1, height: 5, marginLeft: -0.5 },
-  // Downward triangle pointer
-  pointer: {
-    position: 'absolute', top: 0, width: 0, height: 0,
-    borderLeftWidth: 6, borderRightWidth: 6, borderTopWidth: 10,
-    borderLeftColor: 'transparent', borderRightColor: 'transparent', borderTopColor: '#1e40af',
-  },
+  checkingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
+  checking: { fontSize: 12.5, color: '#6b7380', fontFamily: fonts.semibold },
+  head: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  kicker: { fontSize: 11.5, color: '#6b7380', fontFamily: fonts.semibold },
+  bigDate: { fontSize: 20, color: '#14181f', fontFamily: fonts.extrabold, marginTop: 1 },
+  sub: { fontSize: 11.5, color: '#6b7380', fontFamily: fonts.regular, marginTop: 1 },
+  close: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#4a5260', alignItems: 'center', justifyContent: 'center' },
+  sliderRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  step: { width: 34, height: 34, borderRadius: 9, borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', marginTop: -3 },
+  track: { height: 28, justifyContent: 'center' },
+  rail: { position: 'absolute', left: 0, right: 0, top: 12, height: 4, borderRadius: 2, backgroundColor: '#e6e9ee' },
+  fill: { position: 'absolute', left: 0, top: 12, height: 4, borderRadius: 2, backgroundColor: BLUE },
+  tick: { position: 'absolute', width: 1, marginLeft: -0.5 },
+  knob: { position: 'absolute', top: 4, width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff', borderWidth: 3, borderColor: BLUE, elevation: 2 },
+  years: { height: 14 },
+  yearText: { position: 'absolute', width: 24, textAlign: 'center', fontSize: 10, color: '#9aa1ab', fontFamily: fonts.semibold },
+  // Map pill under the search bar: "Imagery · 11 Aug 2025"
+  pillWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 40, elevation: 10 },
+  pill: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(20,24,31,0.82)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
+  pillText: { fontSize: 11, color: '#fff', fontFamily: fonts.bold },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.3)', alignItems: 'center', justifyContent: 'center' },
   gate: { width: 288, backgroundColor: '#fff', borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(0,0,0,0.08)', elevation: 16 },
   gateBar: { height: 6 },

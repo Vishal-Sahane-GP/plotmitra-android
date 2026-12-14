@@ -136,7 +136,7 @@ export function SlopeTool() {
   }, [open, collapsed, profile, sheetH]);
 
   const close = () => m.setTool('none');
-  const upgrade = () => events.openPayment.emit();
+  const upgrade = () => events.openPayment.emit('basic');
   const login = () => { close(); events.openLogin.emit(); };
 
   // ── Figures ──
@@ -150,6 +150,12 @@ export function SlopeTool() {
   const minE = profile?.min_elevation ?? (elevs.length ? Math.min(...elevs) : 0);
   const maxE = profile?.max_elevation ?? (elevs.length ? Math.max(...elevs) : 0);
   const [badgeLabel, badgeBg, badgeFg] = slopeBadge(absSlope);
+  // Total climb / descent along the line (design: "+52 / −18 m"), summed from the profile points
+  let gain = 0; let loss = 0;
+  for (let i = 1; i < elevs.length; i++) {
+    const d = elevs[i] - elevs[i - 1];
+    if (d > 0) gain += d; else loss -= d;
+  }
   const hasResult = !loading && !!profile && slope != null && ps.length > 0;
   const sp = scrub != null ? ps[Math.min(scrub, ps.length - 1)] : null;
   const slopeText = slope != null ? `${slope < 0 ? '−' : ''}${absSlope.toFixed(1)}%` : '';
@@ -209,6 +215,10 @@ export function SlopeTool() {
                     <Stat label="Ratio" value={ratioText(absSlope)} />
                     <Stat label="Min–Max" value={`${Math.round(minE)}–${Math.round(maxE)} m`} />
                   </View>
+                  <Text style={s.climb} numberOfLines={1}>
+                    Climb <Text style={s.climbValue}>+{Math.round(gain)} m</Text>
+                    {'  ·  '}Descent <Text style={s.climbValue}>−{Math.round(loss)} m</Text>
+                  </Text>
                   <View style={s.readoutRow}>
                     <Text style={[s.readout, sp && { color: EL_BLUE, fontFamily: fonts.semibold }]} numberOfLines={1}>
                       {sp ? `${Math.round(sp.elevation)} m · ${fmtDist(sp.distance)} from A` : 'Drag on the chart to scrub'}
@@ -302,7 +312,9 @@ const s = StyleSheet.create({
   stat: { flex: 1, borderWidth: 1, borderColor: BORDER, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, backgroundColor: '#fff' },
   statLabel: { fontSize: 10, color: MUTED, fontFamily: fonts.regular },
   statValue: { fontSize: 13, fontFamily: fonts.bold, color: DARK, marginTop: 1 },
-  readoutRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 10, marginBottom: 6 },
+  climb: { marginTop: 8, fontSize: 11.5, color: MUTED, fontFamily: fonts.regular },
+  climbValue: { color: DARK, fontFamily: fonts.semibold },
+  readoutRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 8, marginBottom: 6 },
   readout: { flex: 1, fontSize: 11, color: MUTED, fontFamily: fonts.regular },
   badge: { fontSize: 11, fontFamily: fonts.semibold, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
   summary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 16, paddingTop: 2 },

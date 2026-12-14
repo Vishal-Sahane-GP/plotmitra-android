@@ -87,6 +87,12 @@ export async function fetchFileBytes(url: string, body: unknown, signal?: AbortS
 }
 
 /** Writes the file into the app's cache folder (used for Share, and for Open when no folder was picked) */
+/** A file this app already wrote to its cache (e.g. a downloaded report), or null */
+export function cachedFile(filename: string): File | null {
+  const file = new File(Paths.cache, safeName(filename));
+  return file.exists ? file : null;
+}
+
 export async function writeCacheFile(content: Uint8Array, filename: string) {
   const file = new File(Paths.cache, safeName(filename));
   if (file.exists) file.delete();
@@ -140,6 +146,20 @@ export async function saveToSavedFolder(content: Uint8Array, filename: string, m
     return null;
   }
 }
+
+/** True when a save folder was picked before and is still there (Download panel: ask before starting) */
+export const hasSaveFolder = () => savedFolder() != null;
+
+/** Opens Android's folder picker and remembers the choice, without saving anything. False if cancelled. */
+export async function pickSaveFolder(): Promise<boolean> {
+  let picked: Directory;
+  try { picked = await Directory.pickDirectoryAsync(); } catch { return false; }
+  if (!picked?.uri) return false;
+  kv.set(REPORTS_FOLDER_KEY, picked.uri);
+  return true;
+}
+
+export const mimeOf = (filename: string) => MIME[filename.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream';
 
 /** Opens Android's folder picker, remembers the choice and saves the file there. Null if cancelled. */
 export async function pickFolderAndSave(content: Uint8Array, filename: string, mimeType: string): Promise<SavedFile | null> {

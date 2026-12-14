@@ -8,6 +8,8 @@ import { useMapState } from '@/map/MapContext';
 import { fmtArea } from '@/features/tools/MeasureTool';
 import { useZone } from '@/features/insights/ClassicPanels';
 import { pointGeometry } from '@/features/insights/requests';
+import { useAuth } from '@/auth/AuthContext';
+import { isActivePro } from '@/lib/plans';
 import { reportJob, useReportJob } from './reportJob';
 
 /**
@@ -28,6 +30,7 @@ export function PlotPeekCard({ visible, parcel, bottom, onInsights, onClose, onH
   /** ✕ or a swipe down: the plot is unselected */
   onClose: () => void; onHeight?: (h: number) => void;
 }) {
+  const { user } = useAuth();
   const m = useMapState();
   const job = useReportJob();
   const { mounted, anim } = usePresence(visible && !!parcel);
@@ -64,7 +67,7 @@ export function PlotPeekCard({ visible, parcel, bottom, onInsights, onClose, onH
   // Same report as the old "Get report" popup; progress / saved / failed show in ReportStatusCard
   const onPdf = () => {
     if (busy) return;
-    reportJob.start({ key, label, gut: shown.gut, village: shown.village, taluka: shown.taluka, district: shown.district });
+    reportJob.start({ key, label, gut: shown.gut, village: shown.village, taluka: shown.taluka, district: shown.district }, isActivePro(user));
   };
 
   return (

@@ -52,6 +52,9 @@ export function MeasureTool() {
   useEffect(() => events.measureForInsights.on(() => {
     setForInsights(true); setMode('area'); setUnitIdx(null); setUnitsOpen(false); setPoints([]); setFinished(false);
   }), []);
+  // Plot selected when Measure opened: its boundary, for "Use this plot's boundary" (design)
+  const [plotRing, setPlotRing] = useState<{ ring: [number, number][]; label: string } | null>(null);
+  useEffect(() => events.measurePlot.on((p) => setPlotRing(p)), []);
   // Latest value for the map-tap handler, updated after each render (before any tap can read it)
   const finishedRef = useRef(false);
   useEffect(() => { finishedRef.current = finished; });
@@ -60,7 +63,7 @@ export function MeasureTool() {
   const [wasOpen, setWasOpen] = useState(open);
   if (open !== wasOpen) {
     setWasOpen(open);
-    if (!open) { setPoints([]); setFinished(false); setMode('dist'); setUnitIdx(null); setUnitsOpen(false); setForInsights(false); }
+    if (!open) { setPoints([]); setFinished(false); setMode('dist'); setUnitIdx(null); setUnitsOpen(false); setForInsights(false); setPlotRing(null); }
   }
 
   // Each tap on the map adds a point straight away (no double tap: the design finishes with Done)
@@ -137,6 +140,11 @@ export function MeasureTool() {
   const undo = () => { if (canEdit) setPoints((p) => p.slice(0, -1)); };
   const clear = () => { if (canEdit) { setPoints([]); setFinished(false); } };
   const done = () => { if (canDone) { setFinished(true); setUnitsOpen(false); } };
+  // The plot's corners as an Area measurement (Undo / Clear / Done work as after tapping them)
+  const applyPlot = () => {
+    if (!plotRing) return;
+    setMode('area'); setUnitIdx(null); setUnitsOpen(false); setFinished(false); setPoints(plotRing.ring);
+  };
   const startNew = () => { setPoints([]); setFinished(false); setUnitsOpen(false); };
   // Back to Land Insights with this shape ("Custom area · <value>")
   const checkArea = () => events.checkArea.emit({ pts: points, label: value });
@@ -149,12 +157,6 @@ export function MeasureTool() {
 
   return (
     <>
-      {/* "Tap the map to add measure points" in the middle of the map, until the first point */}
-      {open && n === 0 && (
-        <View pointerEvents="none" style={s.mapLabelWrap}>
-          <Text style={s.mapLabel}>Tap the map to add measure points</Text>
-        </View>
-      )}
       {open && toast && (
         <View pointerEvents="none" style={[s.toastWrap, { bottom: sheetH + 12 }]}>
           <Text style={s.toast}>{toast}</Text>
@@ -188,9 +190,19 @@ export function MeasureTool() {
               </Pressable>
             </View>
           ) : (
-            <View>
-              <Text style={s.hint}>{hint}</Text>
-              <Text style={s.sub}>{hintSub}</Text>
+            <View style={s.hintRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.hint}>{hint}</Text>
+                <Text style={s.sub}>{hintSub}</Text>
+              </View>
+              {/* Design: "Measure Gut 260" pill on the right, before the first tap */}
+              {n === 0 && plotRing && (
+                <Pressable onPress={applyPlot} hitSlop={6} accessibilityLabel={`Measure ${plotRing.label}`}
+                  style={({ pressed }) => [s.plotChip, pressed && { backgroundColor: '#f1f6fd' }]}>
+                  <View style={s.plotIcon} />
+                  <Text style={s.plotChipText} numberOfLines={1}>Measure {plotRing.label}</Text>
+                </Pressable>
+              )}
             </View>
           )}
 
@@ -298,12 +310,14 @@ const s = StyleSheet.create({
   btnOutlineText: { fontSize: 13, fontFamily: fonts.semibold, color: '#374151' },
   btnSolid: { height: 42, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
   btnSolidText: { fontSize: 13, fontFamily: fonts.bold },
-  // Design's map label: small monospace text on see-through white, in the middle of the map
-  mapLabelWrap: { position: 'absolute', left: 0, right: 0, top: '50%', alignItems: 'center', zIndex: 39, elevation: 7 },
-  mapLabel: {
-    fontSize: 11, fontFamily: 'monospace', fontWeight: '500', color: '#4b5a45', backgroundColor: 'rgba(255,255,255,0.75)',
-    paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6, overflow: 'hidden', textAlign: 'center',
+  hintRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  plotChip: {
+    flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '50%',
+    paddingHorizontal: 11, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#fff',
   },
+  // Small plot shape, yellow like the selected plot's outline
+  plotIcon: { width: 11, height: 11, borderRadius: 2, backgroundColor: '#ffd400', borderWidth: 1.2, borderColor: '#a37f00' },
+  plotChipText: { flexShrink: 1, fontSize: 12, fontFamily: fonts.semibold, color: BLUE },
   toastWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 200, elevation: 30 },
   toast: {
     backgroundColor: '#14181f', color: '#fff', fontSize: 13, fontFamily: fonts.semibold,

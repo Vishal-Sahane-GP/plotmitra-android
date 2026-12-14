@@ -2,15 +2,15 @@ import { useEffect, useState } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { ChevronLeft, ChevronRight, User } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight } from 'lucide-react-native';
 import { C, usePresence, useBackClose, useToast } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
-import { events, openFeedback } from '@/lib/events';
+import { events, noteLoggedOut, openFeedback } from '@/lib/events';
 import { prefetchBookmarks, subscribeBookmarks } from '@/lib/bookmarks';
 import { isPlanActive } from '@/lib/plans';
 import { useAuth } from '@/auth/AuthContext';
-import { MyPropertiesSection } from '@/features/classic/ClassicSheets';
 import { LogoutConfirm } from './LogoutConfirm';
+import { ProfileCard } from './ProfileCard';
 
 const PLAN_DESCRIPTIONS: Record<string, string> = {
   Free: 'Map, DP overlay and plot boundaries. Upgrade for owners, history and reports.',
@@ -50,10 +50,7 @@ export function AccountPage({ visible, onClose, onOpenSaved, savedOpen }: {
         </View>
 
         <View style={{ gap: 12 }}>
-          <View style={s.profile}>
-            <View style={s.avatar}><User size={20} color="#fff" /></View>
-            <Text style={s.mobile}>{mobile}</Text>
-          </View>
+          <ProfileCard key={user?.id ?? 'guest'} user={user} mobile={mobile} onSaved={() => toast.show('Profile updated')} />
 
           {user && (
             <View style={s.plan}>
@@ -69,9 +66,6 @@ export function AccountPage({ visible, onClose, onOpenSaved, savedOpen }: {
               <Text style={s.planDesc}>{PLAN_DESCRIPTIONS[planName]}</Text>
             </View>
           )}
-
-          {/* plotmitrafront My Profile: the user's submitted properties */}
-          {user && <View style={s.properties}><MyPropertiesSection visible={visible} /></View>}
 
           <View style={s.menu}>
             <Row label="Saved plots" value={savedCount != null ? String(savedCount) : undefined} onPress={onOpenSaved} first />
@@ -98,7 +92,7 @@ export function AccountPage({ visible, onClose, onOpenSaved, savedOpen }: {
       </ScrollView>
       {toast.node}
       <LogoutConfirm visible={logoutAsk} onCancel={() => setLogoutAsk(false)}
-        onConfirm={async () => { await logout(); setLogoutAsk(false); onClose(); }} />
+        onConfirm={async () => { noteLoggedOut(); await logout(); setLogoutAsk(false); onClose(); }} />
     </Animated.View>
   );
 }
@@ -114,31 +108,27 @@ function Row({ label, value, onPress, danger, first }: { label: string; value?: 
 }
 
 const s = StyleSheet.create({
-  page: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: C.page, zIndex: 56, elevation: 24 },
+  page: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#f3f6fb', zIndex: 56, elevation: 24 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 16 },
   back: { width: 36, height: 36, borderRadius: 18, backgroundColor: C.chip, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 20, fontFamily: fonts.extrabold, color: C.dark },
-  profile: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 16, flexDirection: 'row', alignItems: 'center', padding: 16, gap: 14 },
-  avatar: { width: 42, height: 42, borderRadius: 21, backgroundColor: C.blue, alignItems: 'center', justifyContent: 'center' },
-  mobile: { fontSize: 14, fontFamily: fonts.bold, color: C.dark, letterSpacing: 0.3 },
-  plan: { borderRadius: 16, backgroundColor: C.dark, padding: 16 },
+  plan: { borderRadius: 16, backgroundColor: C.blue, padding: 16 },
   planTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  planKicker: { fontSize: 10, fontFamily: fonts.bold, letterSpacing: 0.8, textTransform: 'uppercase', color: '#9aa1ab' },
+  planKicker: { fontSize: 10, fontFamily: fonts.bold, letterSpacing: 0.8, textTransform: 'uppercase', color: '#bcd3f0' },
   planName: { fontSize: 18, fontFamily: fonts.extrabold, color: '#fff', marginTop: 2 },
   upgrade: { height: 34, paddingHorizontal: 12, borderRadius: 10, backgroundColor: C.red, justifyContent: 'center' },
   upgradeText: { color: '#fff', fontSize: 12.5, fontFamily: fonts.bold },
-  planDesc: { marginTop: 10, fontSize: 12, lineHeight: 17, color: '#cfd3da', fontFamily: fonts.regular },
-  properties: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 16 },
+  planDesc: { marginTop: 10, fontSize: 12, lineHeight: 17, color: '#dbe7f7', fontFamily: fonts.regular },
   menu: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 16, overflow: 'hidden' },
   row: { height: 48, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 12 },
   rowSep: { borderTopWidth: 1, borderTopColor: C.line },
   rowLabel: { flex: 1, fontSize: 13.5, fontFamily: fonts.semibold, color: C.dark },
   rowValue: { fontSize: 12.5, color: C.faint, fontFamily: fonts.regular },
-  delete: { backgroundColor: '#fff', borderWidth: 1, borderStyle: 'dashed', borderColor: '#f3a5ab', borderRadius: 16, paddingHorizontal: 16, paddingVertical: 14, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  deleteTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  delete: { backgroundColor: '#fff', borderWidth: 1, borderStyle: 'dashed', borderColor: '#f3a5ab', borderRadius: 16, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  deleteTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   deleteTitle: { fontSize: 13.5, fontFamily: fonts.semibold, color: C.red },
-  newBadge: { backgroundColor: C.red, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 1.5 },
-  newBadgeText: { color: '#fff', fontSize: 9, fontFamily: fonts.bold, letterSpacing: 0.4 },
-  deleteSub: { marginTop: 3, fontSize: 11.5, color: C.faint, fontFamily: fonts.regular },
+  newBadge: { backgroundColor: C.red, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 2 },
+  newBadgeText: { color: '#fff', fontSize: 9, fontFamily: fonts.extrabold, letterSpacing: 0.4 },
+  deleteSub: { marginTop: 2, fontSize: 11.5, color: C.faint, fontFamily: fonts.regular },
   foot: { marginTop: 16, fontSize: 11, color: C.faint, textAlign: 'center', fontFamily: fonts.regular },
 });

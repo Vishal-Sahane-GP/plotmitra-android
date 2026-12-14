@@ -12,7 +12,7 @@ import {
 import Svg, { Path } from 'react-native-svg';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AlertTriangle, Check, CheckCircle2, ChevronLeft, Smartphone } from 'lucide-react-native';
+import { AlertTriangle, ArrowLeft, Check, CheckCircle2, ChevronLeft } from 'lucide-react-native';
 import { useAuth } from '@/auth/AuthContext';
 import { OtpInput, type OtpInputHandle } from '@/components/OtpInput';
 import { C, useBackClose } from '@/components/ui';
@@ -23,11 +23,12 @@ import { prefetchBookmarks } from '@/lib/bookmarks';
 import { clearConsentPending } from '@/lib/consentApi';
 import { isPlanActive } from '@/lib/plans';
 import { clearAuth } from '@/lib/storage';
+import { clearProfileDetails } from '@/features/account/ProfileCard';
 
 /**
  * Delete account (Account page → "Delete account"). Full page, same look as the Account page.
- * warn (tick "I understand" → Continue → "Verify it's you" popup → Send OTP)
- * → OTP sent to the user's own number (same send-otp as login) → DELETE /auth/account { otp } → done.
+ * warn (tick "I understand" → Continue sends the OTP to the user's own number, same send-otp as login)
+ * → OTP popup over the warning (design) → DELETE /auth/account { otp } → done.
  */
 
 const RED = C.red;
@@ -47,7 +48,6 @@ export default function DeleteAccount() {
   const [error, setError] = useState('');
   const [timer, setTimer] = useState(0);
   const [agreed, setAgreed] = useState(false);
-  const [sendOpen, setSendOpen] = useState(false);
   const [savedCount, setSavedCount] = useState<number | null>(null);
   const otpRef = useRef<OtpInputHandle>(null);
 
@@ -100,7 +100,6 @@ export default function DeleteAccount() {
     try {
       await authApi.sendOtp(mobile10);
       setOtp('');
-      setSendOpen(false);
       setStep('otp');
       setTimer(OTP_RESEND_SECONDS);
     } catch (e) {
@@ -134,6 +133,7 @@ export default function DeleteAccount() {
       // plus any Terms acceptance still waiting to be sent for this account
       await clearAuth();
       clearConsentPending();
+      if (user) clearProfileDetails(user.id);
       setStep('done');
     } catch (e) {
       setError(msg(e, FAILED));
@@ -144,8 +144,8 @@ export default function DeleteAccount() {
     }
   };
 
-  const openSend = () => { setError(''); setSendOpen(true); };
-  const closeSend = () => { if (!loading) { setSendOpen(false); setError(''); } };
+  // OTP popup: ←, Android back or a tap outside go back to the warning (never while deleting)
+  const closeOtp = () => { if (!loading) goBackToWarn(); };
   const headerBack = () => {
     if (loading) return;
     if (step === 'otp') goBackToWarn();
@@ -164,7 +164,7 @@ export default function DeleteAccount() {
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" bounces={false}>
-        {step === 'warn' && (
+        {step !== 'done' && (
           <View style={{ gap: 12 }}>
             <View style={styles.card}>
               <View style={styles.warnIcon}><AlertTriangle size={20} color={RED} strokeWidth={2.2} /></View>
@@ -173,7 +173,6 @@ export default function DeleteAccount() {
               <View style={{ gap: 8, marginTop: 4 }}>
                 <Bullet text="Profile and mobile number" />
                 <Bullet text={savedCount != null ? `Saved plots (${savedCount})` : 'Saved plots'} />
-                <Bullet text="My Properties uploads" />
                 <Bullet text="Report and download history" />
                 {paidPlan && <Bullet text={`Your ${paidPlan}`} />}
               </View>
@@ -190,24 +189,7 @@ export default function DeleteAccount() {
               </View>
               <Text style={styles.checkLabel}>I understand my data will be deleted</Text>
             </Pressable>
-          </View>
-        )}
-
-        {step === 'otp' && (
-          <View style={[styles.card, { gap: 16 }]}>
-            <View style={{ gap: 4 }}>
-              <Text style={styles.cardTitle}>Confirm deletion</Text>
-              <Text style={styles.cardSub}>Code sent to {shown}</Text>
-            </View>
-            <OtpInput ref={otpRef} value={otp} onChange={(v) => { setOtp(v); setError(''); }} error={!!error} />
-            {!!error && <ErrorLine error={error} center />}
-            {timer > 0 ? (
-              <Text style={styles.muted}>Resend OTP in 0:{String(timer).padStart(2, '0')}</Text>
-            ) : (
-              <Pressable onPress={resend} disabled={loading} hitSlop={8} style={{ alignSelf: 'center' }}>
-                <Text style={styles.link}>Resend OTP</Text>
-              </Pressable>
-            )}
+            {step === 'warn' && !!error && <ErrorLine error={error} center />}
           </View>
         )}
 
@@ -223,16 +205,13 @@ export default function DeleteAccount() {
       </ScrollView>
 
       <View style={[styles.bottom, { paddingBottom: insets.bottom + 16 }]}>
-        {step === 'warn' && (
+        {step !== 'done' && (
           <>
-            <RedButton label="Continue" loading={false} disabled={!agreed} onPress={openSend} />
+            <RedButton label="Continue" loading={loading && step === 'warn'} disabled={!agreed} faint onPress={sendOtp} />
             <Pressable onPress={close} style={({ pressed }) => [styles.button, styles.keepBtn, pressed && { transform: [{ scale: 0.98 }] }]}>
               <Text style={styles.keepText}>Keep my account</Text>
             </Pressable>
           </>
-        )}
-        {step === 'otp' && (
-          <RedButton label="Delete my account" loading={loading} disabled={otp.length !== OTP_LENGTH} onPress={confirmDelete} />
         )}
         {step === 'done' && (
           <Pressable onPress={finish} style={({ pressed }) => [styles.button, { backgroundColor: C.dark }, pressed && { transform: [{ scale: 0.98 }] }]}>
@@ -241,24 +220,32 @@ export default function DeleteAccount() {
         )}
       </View>
 
-      {/* "Verify it's you" popup: Continue → here → Send OTP */}
-      <Modal visible={sendOpen} transparent animationType="fade" statusBarTranslucent onRequestClose={closeSend}>
-        <View style={styles.backdrop}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={closeSend} accessibilityLabel="Close" />
+      {/* OTP popup over the warning (design): ← back, red boxes, Delete my account */}
+      <Modal visible={step === 'otp'} transparent animationType="fade" statusBarTranslucent onRequestClose={closeOtp}>
+        <KeyboardAvoidingView behavior="padding" style={styles.backdrop}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={closeOtp} accessibilityLabel="Back" />
           <View style={styles.popup}>
-            <View style={styles.popupIcon}><Smartphone size={24} color={RED} strokeWidth={2} /></View>
-            <Text style={styles.popupTitle}>Verify it&apos;s you</Text>
-            <Text style={styles.popupSub}>We&apos;ll send a {OTP_LENGTH}-digit OTP to confirm deletion</Text>
-            <View style={styles.numberPill}><Text style={styles.numberText}>{shown}</Text></View>
-            {!!error && <ErrorLine error={error} center />}
-            <View style={{ alignSelf: 'stretch' }}>
-              <RedButton label="Send OTP" loading={loading} onPress={sendOtp} />
+            <View style={styles.popupHead}>
+              <Pressable onPress={closeOtp} disabled={loading} hitSlop={10} style={[styles.popupBack, loading && { opacity: 0.4 }]} accessibilityLabel="Back">
+                <ArrowLeft size={20} color="#6b7280" strokeWidth={2} />
+              </Pressable>
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={styles.popupTitle}>Confirm deletion</Text>
+                <Text style={styles.popupSub}>Code sent to {shown}</Text>
+              </View>
             </View>
-            <Pressable onPress={closeSend} disabled={loading} hitSlop={8}>
-              <Text style={styles.cancel}>Cancel</Text>
-            </Pressable>
+            <OtpInput ref={otpRef} value={otp} onChange={(v) => { setOtp(v); setError(''); }} error={!!error} accent={RED} />
+            {!!error && <ErrorLine error={error} center />}
+            <RedButton label="Delete my account" loading={loading} disabled={otp.length !== OTP_LENGTH} onPress={confirmDelete} />
+            {timer > 0 ? (
+              <Text style={styles.muted}>Resend OTP in 0:{String(timer).padStart(2, '0')}</Text>
+            ) : (
+              <Pressable onPress={resend} disabled={loading} hitSlop={8} style={{ alignSelf: 'center' }}>
+                <Text style={styles.link}>Resend OTP</Text>
+              </Pressable>
+            )}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </KeyboardAvoidingView>
   );
@@ -285,14 +272,15 @@ function ErrorLine({ error, center }: { error: string; center?: boolean }) {
   );
 }
 
-function RedButton({ label, loading, disabled, onPress }: { label: string; loading: boolean; disabled?: boolean; onPress: () => void }) {
+/** faint: 45% while disabled (design's Continue before the tick), else 55% */
+function RedButton({ label, loading, disabled, faint, onPress }: { label: string; loading: boolean; disabled?: boolean; faint?: boolean; onPress: () => void }) {
   const off = loading || disabled;
   return (
     <Pressable
       onPress={onPress}
       disabled={off}
       android_ripple={{ color: 'rgba(255,255,255,0.3)' }}
-      style={({ pressed }) => [styles.button, off && { opacity: 0.55 }, pressed && { transform: [{ scale: 0.98 }] }]}
+      style={({ pressed }) => [styles.button, off && { opacity: faint && disabled ? 0.45 : 0.55 }, pressed && { transform: [{ scale: 0.98 }] }]}
     >
       {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>{label}</Text>}
     </Pressable>
@@ -325,14 +313,12 @@ const styles = StyleSheet.create({
   buttonText: { color: '#fff', fontSize: 15, fontFamily: fonts.bold },
   keepBtn: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border },
   keepText: { color: C.dark, fontSize: 14, fontFamily: fonts.bold },
-  cancel: { fontSize: 14, fontFamily: fonts.semibold, color: C.faint },
   muted: { fontSize: 13.5, fontFamily: fonts.regular, color: '#9ca3af', textAlign: 'center' },
   link: { fontSize: 13.5, fontFamily: fonts.semibold, color: '#0b4aa2' },
   backdrop: { flex: 1, backgroundColor: 'rgba(10,6,22,0.55)', alignItems: 'center', justifyContent: 'center', padding: 24 },
-  popup: { width: '100%', maxWidth: 340, backgroundColor: '#fff', borderRadius: 20, padding: 24, alignItems: 'center', gap: 12, elevation: 12 },
-  popupIcon: { width: 56, height: 56, borderRadius: 16, backgroundColor: '#fdecec', alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
+  popup: { width: '100%', maxWidth: 360, backgroundColor: '#fff', borderRadius: 16, padding: 24, gap: 16, elevation: 12 },
+  popupHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  popupBack: { width: 36, height: 36, marginLeft: -8, marginTop: -4, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
   popupTitle: { fontSize: 18, fontFamily: fonts.extrabold, color: C.dark },
-  popupSub: { fontSize: 13, lineHeight: 19, fontFamily: fonts.regular, color: C.faint, textAlign: 'center' },
-  numberPill: { alignSelf: 'stretch', backgroundColor: C.chip, borderRadius: 12, paddingVertical: 12, alignItems: 'center', marginVertical: 4 },
-  numberText: { fontSize: 15, fontFamily: fonts.bold, color: C.dark, letterSpacing: 0.4 },
+  popupSub: { fontSize: 13, lineHeight: 19, fontFamily: fonts.regular, color: C.faint },
 });

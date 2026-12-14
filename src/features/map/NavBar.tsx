@@ -27,7 +27,8 @@ function StrokeIcon({ d, color }: { d: string; color: string }) {
     </Svg>
   );
 }
-const LAYERS = 'M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5';
+// Folded map with zoning blocks (PlotMitra Prototype v2), so it reads as a development plan
+const LAYERS = 'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15M3 11.5h6M15 12.5h6M9 9h6';
 const DOWNLOAD = 'M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4';
 const SLOPE = 'M3 17l4-8 4 4 4-6 4 10';
 

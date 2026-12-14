@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { Lock, MapPin, Search, UserRound, X } from 'lucide-react-native';
+import { MapPin, Search, UserRound, X } from 'lucide-react-native';
 import { useAuth } from '@/auth/AuthContext';
 import { api, ApiError } from '@/lib/api';
 import { API_ROOT } from '@/lib/config';
@@ -122,8 +122,10 @@ function ProfileAvatar() {
   );
 }
 
-export function PlacesSearch({ onSelect, onMenu, onClear, onGut, onDropChange }: {
+export function PlacesSearch({ onSelect, onMenu, onClear, onGut, onDropChange, onFocusBox }: {
   onSelect: (p: PlaceSelection) => void; onMenu: () => void;
+  /** The search box got focus (the map closes its panels, design) */
+  onFocusBox?: () => void;
   /** ✕ in the search bar */
   onClear?: () => void;
   /** true while anything shows below the bar (results, gut list, login card, notice) */
@@ -145,8 +147,6 @@ export function PlacesSearch({ onSelect, onMenu, onClear, onGut, onDropChange }:
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reqId = useRef(0);
   const input = useRef<TextInputInstance>(null);
-  // Logged out: the box opens a "Login required" card instead of the keyboard
-  const [loginCard, setLoginCard] = useState(false);
   // Gut search: the village picked from the list; the box then reads "<village>, <gut>"
   const [gutVillage, setGutVillage] = useState<Village | null>(null);
   const [guts, setGuts] = useState<GutResult[]>([]);
@@ -158,7 +158,7 @@ export function PlacesSearch({ onSelect, onMenu, onClear, onGut, onDropChange }:
   const gutReq = useRef(0);
 
   useEffect(() => () => { if (debounce.current) clearTimeout(debounce.current); }, []);
-  useEffect(() => events.mapTap.on(() => { setKeepOpen(false); setLoginCard(false); setNotice(null); }), []);
+  useEffect(() => events.mapTap.on(() => { setKeepOpen(false); setNotice(null); }), []);
 
   const fetchPredictions = async (q: string, id: number) => {
     // No key in this build (EXPO_PUBLIC_GOOGLE_MAPS_API_KEY missing in .env / EAS): don't call Google at all
@@ -228,10 +228,13 @@ export function PlacesSearch({ onSelect, onMenu, onClear, onGut, onDropChange }:
     if (debounce.current) clearTimeout(debounce.current);
     const t = gutTyped(v.slice(village.name.length + 2));
     if (!isGutText(t)) { gutReq.current++; setGuts([]); setGutsFor(t); setGutLoading(false); setGutError('Type a gut number, like 26 or 26/1'); return; }
+    // Logged out: gut numbers need a login (the list shows a Log in button instead)
+    if (!isLoggedIn) return;
     debounce.current = setTimeout(() => loadGuts(village, t), 280);
   };
 
-  const showLogin = () => { Keyboard.dismiss(); input.current?.blur(); setLoginCard(true); };
+  /** Logged out (design): villages and places work, a gut asks for login; the typed text stays in the box */
+  const askLogin = () => { Keyboard.dismiss(); input.current?.blur(); events.openLogin.emit(); };
 
   const change = (v: string) => {
     if (gutVillage) {
@@ -256,7 +259,7 @@ export function PlacesSearch({ onSelect, onMenu, onClear, onGut, onDropChange }:
     setQuery(`${v.name}, `); setSelected(false); setKeepOpen(true);
     onSelect({ name: v.name, center: v.center, bounds: v.bounds, properties: v.properties });
     input.current?.focus();
-    loadGuts(v, '');
+    if (isLoggedIn) loadGuts(v, '');
   };
 
   const pickGut = async (g: GutResult, village: Village) => {
@@ -270,6 +273,7 @@ export function PlacesSearch({ onSelect, onMenu, onClear, onGut, onDropChange }:
 
   /** Enter / search button after "<village>, ": only the exact gut opens; otherwise the list stays to tap from */
   const submitGut = async (village: Village) => {
+    if (!isLoggedIn) { askLogin(); return; }
     const t = gutTyped(query.slice(village.name.length + 2));
     if (!t) { Keyboard.dismiss(); setKeepOpen(false); setNotice('Enter a gut number'); return; }
     if (!isGutText(t)) { Keyboard.dismiss(); return; }
@@ -305,7 +309,6 @@ export function PlacesSearch({ onSelect, onMenu, onClear, onGut, onDropChange }:
   };
 
   const submit = () => {
-    if (!isLoggedIn) { showLogin(); return; }
     if (gutVillage) { submitGut(gutVillage); return; }
     const c = parseCoords(query);
     if (c) { Keyboard.dismiss(); setSelected(true); onSelect({ name: 'Location', center: c, isCoordinate: true }); return; }
@@ -321,9 +324,9 @@ export function PlacesSearch({ onSelect, onMenu, onClear, onGut, onDropChange }:
 
   const clear = () => {
     if (debounce.current) clearTimeout(debounce.current);
-    leaveGutMode(); setNotice(null); setLoginCard(false);
+    leaveGutMode(); setNotice(null);
     onClear?.(); reqId.current++; setKeepOpen(false); setQuery(''); setPredictions([]); setVillages([]); setError(null); setLoading(false);
-    if (isLoggedIn) input.current?.focus();
+    input.current?.focus();
   };
 
   const coords = gutVillage ? null : parseCoords(query);
@@ -336,9 +339,8 @@ export function PlacesSearch({ onSelect, onMenu, onClear, onGut, onDropChange }:
   const showError = !!error && villages.length === 0;
   const showDrop = !gutVillage && (focused || keepOpen) && !selected && (hasResults || empty || showError || !!coords);
   const showGutDrop = !!gutVillage && (focused || keepOpen) && !selected;
-  const showLoginCard = loginCard && !isLoggedIn;
   const showNotice = !!notice && !showGutDrop && !showDrop;
-  const dropOpen = showLoginCard || showNotice || showGutDrop || showDrop;
+  const dropOpen = showNotice || showGutDrop || showDrop;
   useEffect(() => { onDropChange?.(dropOpen); }, [dropOpen, onDropChange]);
   // Only the row Enter would open (the exact typed gut) is highlighted
   const typedGut = gutVillage ? gutTyped(query.slice(gutVillage.name.length + 2)) : '';
@@ -393,7 +395,7 @@ export function PlacesSearch({ onSelect, onMenu, onClear, onGut, onDropChange }:
             ref={input}
             value={query}
             onChangeText={change}
-            onFocus={() => setFocused(true)}
+            onFocus={() => { setFocused(true); onFocusBox?.(); }}
             onBlur={() => setFocused(false)}
             onSubmitEditing={submit}
             placeholder="Search Maharashtra..."
@@ -401,14 +403,8 @@ export function PlacesSearch({ onSelect, onMenu, onClear, onGut, onDropChange }:
             autoCorrect={false}
             autoCapitalize="none"
             returnKeyType="search"
-            editable={isLoggedIn}
             style={s.input}
           />
-          {/* Logged out: a tap shows "Login required" instead of opening the keyboard */}
-          {!isLoggedIn && (
-            <Pressable onPress={showLogin} style={StyleSheet.absoluteFill} accessibilityRole="button"
-              accessibilityLabel="Search Maharashtra, login required" />
-          )}
         </View>
         {!!query && (
           <Pressable onPress={clear} hitSlop={8} style={s.clear}><X size={12} color="#6b7280" strokeWidth={2.5} /></Pressable>
@@ -419,18 +415,6 @@ export function PlacesSearch({ onSelect, onMenu, onClear, onGut, onDropChange }:
         </Pressable>
       </View>
 
-      {showLoginCard && (
-        <View style={[s.drop, s.state]}>
-          <View style={s.lockBox}><Lock size={18} color={BRAND} strokeWidth={2.4} /></View>
-          <Text style={s.stateTitle}>Login required</Text>
-          <Text style={[s.sub, { textAlign: 'center' }]}>Please log in to search villages, places, coordinates and gut numbers</Text>
-          <Pressable onPress={() => { setLoginCard(false); events.openLogin.emit(); }}
-            style={({ pressed }) => [s.loginBtn, pressed && { opacity: 0.85 }]}>
-            <Text style={s.loginText}>Log in</Text>
-          </Pressable>
-        </View>
-      )}
-
       {showNotice && (
         <View style={s.drop}><Text style={s.notice}>{notice}</Text></View>
       )}
@@ -439,7 +423,15 @@ export function PlacesSearch({ onSelect, onMenu, onClear, onGut, onDropChange }:
         <View style={s.drop}>
           <Text style={s.gutHeader} numberOfLines={1}>Gut numbers · {gutVillage.name}</Text>
           {!!notice && !gutError && <Text style={s.gutNotice}>{notice}</Text>}
-          {gutError ? (
+          {!isLoggedIn ? (
+            // Logged out: gut numbers need a login (design: picking a gut opens login)
+            <View style={s.gutLogin}>
+              <Text style={[s.sub, { flex: 1, marginTop: 0 }]}>Log in to see gut numbers and open a plot</Text>
+              <Pressable onPress={askLogin} style={({ pressed }) => [s.loginBtn, pressed && { opacity: 0.85 }]}>
+                <Text style={s.loginText}>Log in</Text>
+              </Pressable>
+            </View>
+          ) : gutError ? (
             <Text style={s.inlineError}>{gutError}</Text>
           ) : guts.length > 0 ? (
             <ScrollView style={{ maxHeight: 232 }} keyboardShouldPersistTaps="handled" persistentScrollbar>
@@ -513,8 +505,8 @@ const s = StyleSheet.create({
     width: 32, height: 32, borderRadius: 16, backgroundColor: BRAND, alignItems: 'center', justifyContent: 'center',
     boxShadow: '0px 3px 8px rgba(0,0,0,0.18)',
   },
-  lockBox: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#eff6ff', alignItems: 'center', justifyContent: 'center' },
-  loginBtn: { marginTop: 12, backgroundColor: BRAND, borderRadius: 12, paddingHorizontal: 28, paddingVertical: 10 },
+  gutLogin: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 2, paddingBottom: 14 },
+  loginBtn: { backgroundColor: BRAND, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 8 },
   loginText: { fontSize: 14, fontFamily: fonts.semibold, color: '#fff' },
   notice: { paddingHorizontal: 16, paddingVertical: 12, fontSize: 13, fontFamily: fonts.semibold, color: '#374151' },
   gutHeader: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, fontSize: 11, fontFamily: fonts.semibold, color: BRAND, textTransform: 'uppercase', letterSpacing: 0.5 },

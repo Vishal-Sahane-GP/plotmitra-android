@@ -17,7 +17,9 @@ import { useAuth } from '@/auth/AuthContext';
 // plotmitrafront Feedback/FeedbackModal.jsx + FeedbackPrompt.jsx
 
 const FEEDBACK_API = 'https://plotmitra.geopulsea.com/api/api/v1/feedback';
-const ACCENT = '#7c3aed';
+// Brand blue (PlotMitra Prototype v2; was purple #7c3aed)
+const ACCENT = '#0b4aa2';
+const ACCENT_BG = '#f1f6fd';
 const MAX_DETAILS = 500;
 const RATINGS = [
   { value: 'excellent', label: 'Excellent', emoji: '😍' },
@@ -124,7 +126,7 @@ export function FeedbackModal() {
                     const on = rating === r.value;
                     return (
                       <Pressable key={r.value} onPress={() => { setRating(r.value); setRatingError(false); }}
-                        style={[s.rating, on && { borderColor: ACCENT, backgroundColor: '#f5f3ff' }]}>
+                        style={[s.rating, on && { borderColor: ACCENT, backgroundColor: ACCENT_BG }]}>
                         <Text style={{ fontSize: 24, transform: [{ scale: on ? 1.1 : 1 }] }}>{r.emoji}</Text>
                         <Text style={[s.ratingText, on && { color: ACCENT, fontFamily: fonts.semibold }]}>{r.label}</Text>
                       </Pressable>
@@ -144,7 +146,7 @@ export function FeedbackModal() {
                   <View style={s.options}>
                     {['', ...FEATURES].map((f) => (
                       <Pressable key={f || 'none'} onPress={() => { setFeature(f); setPickFeature(false); }}
-                        style={[s.option, feature === f && { backgroundColor: '#f5f3ff' }]}>
+                        style={[s.option, feature === f && { backgroundColor: ACCENT_BG }]}>
                         <Text style={[s.optionText, !f && { color: '#9ca3af' }]}>{f || 'Related to (optional)'}</Text>
                       </Pressable>
                     ))}
@@ -225,8 +227,8 @@ const s = StyleSheet.create({
   closeBtn: { marginTop: 8, height: 44, paddingHorizontal: 24, borderRadius: 10, backgroundColor: ACCENT, justifyContent: 'center' },
   closeBtnText: { color: '#fff', fontSize: 14, fontFamily: fonts.semibold },
   ratings: { flexDirection: 'row', gap: 8 },
-  rating: { flex: 1, height: 68, paddingHorizontal: 4, borderRadius: 10, borderWidth: 1, borderColor: '#d1d5db', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', gap: 4 },
-  ratingText: { fontSize: 12, fontFamily: fonts.regular, color: '#374151' },
+  rating: { flex: 1, height: 68, paddingHorizontal: 4, borderRadius: 10, borderWidth: 1, borderColor: '#d9dde3', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', gap: 4 },
+  ratingText: { fontSize: 12, fontFamily: fonts.regular, color: '#4a5260' },
   err: { fontSize: 12, color: '#dc2626', fontFamily: fonts.regular },
   select: { height: 44, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, borderColor: '#d1d5db', backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   selectText: { fontSize: 14, color: '#111827', fontFamily: fonts.regular },
@@ -246,6 +248,6 @@ const s = StyleSheet.create({
   promptHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   promptTitle: { flex: 1, fontSize: 14, fontFamily: fonts.semibold, color: '#111827' },
   promptX: { width: 32, height: 32, marginRight: -4, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
-  promptRating: { flex: 1, height: 56, borderRadius: 10, borderWidth: 1, borderColor: '#d1d5db', alignItems: 'center', justifyContent: 'center', gap: 2 },
-  promptRatingText: { fontSize: 11, fontFamily: fonts.regular, color: '#374151' },
+  promptRating: { flex: 1, height: 56, borderRadius: 10, borderWidth: 1, borderColor: '#d9dde3', alignItems: 'center', justifyContent: 'center', gap: 2 },
+  promptRatingText: { fontSize: 11, fontFamily: fonts.regular, color: '#4a5260' },
 });
