@@ -47,13 +47,14 @@ export function RazorpayCheckout({ options, onResult }: {
   options: RazorpayOptions | null;
   onResult: (r: { ok: true; data: RazorpaySuccess } | { ok: false; cancelled: boolean; error?: string }) => void;
 }) {
-  const done = useRef(false);
+  // The checkout that already reported its result: each payment gets a new `options` object,
+  // so a new checkout starts unfinished without resetting anything during render
+  const finishedFor = useRef<RazorpayOptions | null>(null);
   if (!options) return null;
-  done.current = false;
 
   const finish: typeof onResult = (r) => {
-    if (done.current) return;
-    done.current = true;
+    if (finishedFor.current === options) return;
+    finishedFor.current = options;
     onResult(r);
   };
 

@@ -49,6 +49,11 @@ const Note = ({ children }: { children: string }) => <Text style={[s.muted, { te
 
 // ── Any restrictions? ────────────────────────────────────────────────────────────────────────────
 
+/** The backend's water body layer (spatial.py: "Water Body"). Opened, it shows only WATER_BODY_TEXT instead of
+ *  its details (user's choice, 2026-12-15); its name, count and ⌄ stay like any other layer. */
+export const isWaterBody = (layer: unknown) => String(layer ?? '').trim().toLowerCase() === 'water body';
+export const WATER_BODY_TEXT = 'Affected by Water Body';
+
 /** "zone_name" → "Zone name" */
 const fieldLabel = (k: string) => k.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
 
@@ -85,7 +90,10 @@ export function RisksList({ data, loading, error, onUpgrade }: { data: any; load
               <Text style={s.count}>{r.count}</Text>
               <ChevronDown size={16} color="#9aa1ab" strokeWidth={2.2} style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }} />
             </Pressable>
-            {open && (
+            {open && isWaterBody(r.layer) && (
+              <View style={s.fields}><Text style={s.waterBody}>{WATER_BODY_TEXT}</Text></View>
+            )}
+            {open && !isWaterBody(r.layer) && (
               <View style={s.fields}>
                 {(r.features ?? []).map((f: Record<string, unknown>, j: number) => (
                   <View key={j} style={[{ gap: 6 }, j > 0 && { borderTopWidth: 1, borderTopColor: LINE, paddingTop: 8 }]}>
@@ -341,6 +349,7 @@ const s = StyleSheet.create({
   field: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
   fieldKey: { fontSize: 12, fontFamily: fonts.regular, color: MUTED },
   fieldValue: { flexShrink: 1, textAlign: 'right', fontSize: 12, fontFamily: fonts.bold, color: DARK },
+  waterBody: { fontSize: 12, fontFamily: fonts.bold, color: DARK },
   // Rates
   chip: {
     flexDirection: 'row', alignItems: 'center', gap: 4, height: 32, paddingHorizontal: 14, borderRadius: 999,

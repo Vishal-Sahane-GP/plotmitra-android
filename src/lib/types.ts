@@ -14,6 +14,9 @@ export type Parcel = {
   area?: string;
   /** Planning authority under the tap (maharashtra_authorities, or the authority table row, e.g. PMR) */
   authority?: { name: string | null; fullName: string | null; category: string | null; district: string | null } | null;
+  /** Planning region under the tap (the authority table row: PMC / PCMC / PMR), kept even when `authority`
+   *  is a town from maharashtra_authorities. Undefined = not looked up (e.g. a bookmark), null = none. */
+  planningRegion?: { name: string; type: string | null } | null;
 };
 
 export const parcelPlace = (p: Parcel | null) =>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  ActivityIndicator, Animated, Dimensions, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text,
+  ActivityIndicator, Animated, Dimensions, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text,
   TextInput, View, useWindowDimensions,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -21,6 +21,9 @@ const FEEDBACK_API = 'https://plotmitra.geopulsea.com/api/api/v1/feedback';
 const ACCENT = '#0b4aa2';
 const ACCENT_BG = '#f1f6fd';
 const MAX_DETAILS = 500;
+// "Need help now?" box. TEST number: replace with the real support numbers
+const SUPPORT_WHATSAPP = '918767432963';   // country code + number, digits only (wa.me format)
+const SUPPORT_PHONE = '8767432963';
 const RATINGS = [
   { value: 'excellent', label: 'Excellent', emoji: '😍' },
   { value: 'good', label: 'Good', emoji: '🙂' },
@@ -119,7 +122,21 @@ export function FeedbackModal() {
             </View>
           ) : (
             <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: 20 }}>
-              <Text style={[s.title, { paddingRight: 32 }]}>How is PlotMitra working for you?</Text>
+              <Text style={[s.title, { paddingRight: 32, fontFamily: fonts.bold }]}>How is PlotMitra working for you?</Text>
+              <View style={s.help}>
+                <Text style={s.helpTitle}>Need help now?</Text>
+                <Text style={s.helpSub}>Talk to the PlotMitra team</Text>
+                <View style={s.helpRow}>
+                  <Pressable onPress={() => Linking.openURL(`https://wa.me/${SUPPORT_WHATSAPP}`).catch(() => {})}
+                    style={s.helpBtn} accessibilityRole="button" accessibilityLabel="Chat on WhatsApp">
+                    <Text style={s.helpBtnText}>WhatsApp</Text>
+                  </Pressable>
+                  <Pressable onPress={() => Linking.openURL(`tel:${SUPPORT_PHONE}`).catch(() => {})}
+                    style={s.helpBtn} accessibilityRole="button" accessibilityLabel="Call support">
+                    <Text style={s.helpBtnText}>Call support</Text>
+                  </Pressable>
+                </View>
+              </View>
               <View style={{ gap: 8 }}>
                 <View style={s.ratings}>
                   {RATINGS.map((r) => {
@@ -222,6 +239,12 @@ const s = StyleSheet.create({
   card: { width: '100%', maxWidth: 400, backgroundColor: '#fff', borderRadius: 16, padding: 24, maxHeight: '85%', elevation: 20 },
   close: { position: 'absolute', right: 12, top: 12, zIndex: 2, width: 36, height: 36, borderRadius: 8, alignItems: 'center', justifyContent: 'center' },
   center: { alignItems: 'center', gap: 12, paddingVertical: 24 },
+  help: { backgroundColor: ACCENT_BG, borderWidth: 1, borderColor: '#dbe5f3', borderRadius: 12, padding: 12, marginTop: -6 },
+  helpTitle: { fontSize: 14, fontFamily: fonts.bold, color: '#111827' },
+  helpSub: { fontSize: 12, fontFamily: fonts.regular, color: '#6b7280', marginTop: 2 },
+  helpRow: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  helpBtn: { flex: 1, height: 40, borderRadius: 10, borderWidth: 1, borderColor: '#c9d7ec', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  helpBtnText: { fontSize: 14, fontFamily: fonts.semibold, color: ACCENT },
   title: { fontSize: 18, fontFamily: fonts.semibold, color: '#111827' },
   text: { fontSize: 14, color: '#6b7280', fontFamily: fonts.regular, textAlign: 'center' },
   closeBtn: { marginTop: 8, height: 44, paddingHorizontal: 24, borderRadius: 10, backgroundColor: ACCENT, justifyContent: 'center' },

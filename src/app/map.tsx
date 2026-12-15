@@ -99,11 +99,12 @@ export default function MapScreen() {
     setPayment(true);
   }), [isLoggedIn, openLogin]);
 
-  // Pro users start with the restriction overlays switched on (plotmitrafront dp.jsx, after /auth/me)
+  // Pro users start with the restriction overlays switched on (plotmitrafront dp.jsx, after /auth/me).
+  // Not Maharashtra Authorities: it stays off until the user switches it on in Map layers (user's choice, 2026-12-15).
   const isProUser = user?.plan_name === 'Pro';
   useEffect(() => {
     if (!isProUser) return;
-    (['redlineBlueline', 'congestedArea', 'hillStation', 'todZones', 'riverMh', 'waterbody', 'authorities'] as const).forEach((k) => m.setLayer(k, true));
+    (['redlineBlueline', 'congestedArea', 'hillStation', 'todZones', 'riverMh', 'waterbody'] as const).forEach((k) => m.setLayer(k, true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isProUser]);
 
@@ -170,6 +171,9 @@ export default function MapScreen() {
   const [peekH, setPeekH] = useState(0);
   const peekBottom = navH + PEEK_GAP;
   const openInsights = useCallback(() => { setLegend(false); setPdf(true); }, []);
+  // Plot card's authority chip (design openGovMap): Land Insights with "Who governs this land?" open on top
+  const [govOpen, setGovOpen] = useState(false);
+  const openGoverns = useCallback(() => { openInsights(); setGovOpen(true); }, [openInsights]);
 
   // Land Insights "Check any land" (design2): Tap a plot closes the sheet with a hint; Draw an area opens
   // the Measure tool in Area mode, whose "Check this area" reopens Land Insights for the shape
@@ -277,8 +281,9 @@ export default function MapScreen() {
   };
 
   // Same as the old Satellite nav tab (the button now sits with the map buttons)
+  // Over the Download panel too: Download closes and Satellite opens (design onSatBtn: closeAll); files that are
+  // still generating go on in the background
   const openSatellite = () => {
-    if (downloadOpen) return;
     setPdf(false); setDpSheet(false);
     toggleTool('satellite');
   };
@@ -426,7 +431,11 @@ export default function MapScreen() {
         onLocated={() => setShowUser(true)} onBookmarks={openBookmarks} onBasemapOpen={setBasemapOpen} />
 
       {!guide && (
-        <Pressable onPress={() => { if (!downloadOpen) { const next = !legend; closeAll(); setLegend(next); } }}
+        <Pressable onPress={() => {
+          // Over the Download panel too: Download closes, the legend opens (design toggleLegend: closeAll);
+          // files still generating go on in the background
+          const next = !legend; closeAll(); setLegend(next);
+        }}
           style={({ pressed }) => [s.legendBtn, { bottom: insets.bottom + 64 }, legend && s.legendBtnOn, pressed && { transform: [{ scale: 0.95 }] }]}>
           <Text style={[s.legendText, legend && s.legendTextOn]}>Legend</Text>
         </Pressable>
@@ -438,12 +447,13 @@ export default function MapScreen() {
       <SlopeTool />
       <DownloadPanel />
 
-      <LandInsightsSheet visible={pdf} onClose={() => { setPdf(false); m.setSelectedParcel(null); }} onHeight={setInsightsH}
+      <LandInsightsSheet visible={pdf} onClose={() => { setPdf(false); setGovOpen(false); m.setSelectedParcel(null); }} onHeight={setInsightsH}
+        governsOpen={govOpen} onGovernsOpen={setGovOpen}
         area={checkArea} onPickPlot={pickPlotForInsights} onDrawArea={drawAreaForInsights} onClearArea={() => setCheckArea(null)} />
       {toast.node}
 
       {/* Tapped plot: Gut, place · area, PDF and "Insights ›" above the nav bar */}
-      <PlotPeekCard visible={peekOpen} parcel={m.selectedParcel} bottom={peekBottom} onInsights={openInsights} onClose={closePeek} onHeight={setPeekH} />
+      <PlotPeekCard visible={peekOpen} parcel={m.selectedParcel} bottom={peekBottom} onInsights={openInsights} onGoverns={openGoverns} onClose={closePeek} onHeight={setPeekH} />
 
       {!guide && <NavBar active={activeTab} onTab={onTab} onPremium={onPremium} bottomInset={insets.bottom} />}
 

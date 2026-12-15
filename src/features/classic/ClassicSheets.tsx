@@ -2,12 +2,12 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { Check, ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react-native';
+import { ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react-native';
 import { Handle, Sheet } from '@/components/ui';
 import { useAuth } from '@/auth/AuthContext';
 import { API_ROOT } from '@/lib/config';
 import { api } from '@/lib/api';
-import { fetchBookmarks, removeBookmark, renameBookmark, type Bookmark } from '@/lib/bookmarks';
+import { fetchBookmarks, removeBookmark, type Bookmark } from '@/lib/bookmarks';
 import { events } from '@/lib/events';
 import { fonts } from '@/lib/fonts';
 import { LoginGate } from '@/features/insights/LandInsightsSheet';
@@ -162,8 +162,6 @@ export function ClassicBookmarksSheet({ visible, onClose, onSelect }: { visible:
   const [list, setList] = useState<Bookmark[]>([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
-  const [editing, setEditing] = useState<number | null>(null);
-  const [name, setName] = useState('');
 
   // Fresh from the server every time the sheet opens. "Loading" is set in the same render (no extra
   // render from an effect); null: also runs on the first render, as the effect did.
@@ -183,11 +181,6 @@ export function ClassicBookmarksSheet({ visible, onClose, onSelect }: { visible:
   const filtered = q
     ? list.filter((b) => [b.label, b.village, b.village_en, b.gut, b.taluka, b.district].filter(Boolean).some((v) => String(v).toLowerCase().includes(q)))
     : list;
-
-  const confirmRename = async (id: number) => {
-    setList([...(await renameBookmark(id, name))]);
-    setEditing(null); setName('');
-  };
 
   let body: ReactNode;
   if (!isLoggedIn) {
@@ -232,30 +225,21 @@ export function ClassicBookmarksSheet({ visible, onClose, onSelect }: { visible:
           {filtered.length === 0 ? (
             <Text style={[s.muted, { textAlign: 'center', paddingVertical: 24 }]}>No bookmarks match &quot;{query}&quot;</Text>
           ) : filtered.map((b) => (
-            <Pressable key={b.id} onPress={() => { if (editing !== b.id) { onSelect(b); onClose(); } }}
+            <Pressable key={b.id} onPress={() => { onSelect(b); onClose(); }}
               style={({ pressed }) => [s.bm, pressed && { borderColor: '#cfdcf0', backgroundColor: '#f8fbff' }]}>
               <View style={s.bmIcon}>
                 <Svg width={16} height={16} viewBox="0 0 24 24"><Path fill={BLUE} d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" /></Svg>
               </View>
               <View style={{ flex: 1, minWidth: 0 }}>
-                {editing === b.id ? (
-                  <TextInput value={name} onChangeText={setName} autoFocus onSubmitEditing={() => confirmRename(b.id)} style={s.renameInput} />
-                ) : (
-                  <>
-                    <Text style={s.bmLabel} numberOfLines={1}>{b.label}</Text>
-                    {!!(b.taluka || b.district) && <Text style={s.small} numberOfLines={1}>{[b.taluka, b.district].filter(Boolean).join(', ')}</Text>}
-                  </>
+                <Text style={s.bmLabel} numberOfLines={1}>{b.label}</Text>
+                {/* Design: village, district ("Pirangut, Pune"), English names when saved with them */}
+                {!!(b.village_en || b.village || b.district_en || b.district) && (
+                  <Text style={s.small} numberOfLines={1}>
+                    {[b.village_en || b.village, b.district_en || b.district].filter(Boolean).join(', ')}
+                  </Text>
                 )}
               </View>
-              {editing === b.id ? (
-                <Pressable onPress={() => confirmRename(b.id)} hitSlop={6} style={s.iconBtn}><Check size={16} color="#22c55e" strokeWidth={2.5} /></Pressable>
-              ) : (
-                <Pressable onPress={() => { setEditing(b.id); setName(b.label); }} hitSlop={6} style={[s.iconBtn, { opacity: 0.6 }]}>
-                  <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
-                    <Path stroke="#9ca3af" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
-                  </Svg>
-                </Pressable>
-              )}
+              {/* No rename (design: the bin only; user's choice, 2026-12-15) */}
               <Pressable onPress={async () => setList([...(await removeBookmark(b.id))])} hitSlop={6} style={[s.iconBtn, { opacity: 0.6 }]}>
                 <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
                   <Path stroke="#f87171" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -306,6 +290,5 @@ const s = StyleSheet.create({
   bm: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#f3f4f6', backgroundColor: '#fff' },
   bmIcon: { width: 32, height: 32, borderRadius: 8, backgroundColor: '#f1f6fd', alignItems: 'center', justifyContent: 'center' },
   bmLabel: { fontSize: 14, fontFamily: fonts.semibold, color: '#1f2937' },
-  renameInput: { height: 32, paddingHorizontal: 8, borderRadius: 8, borderWidth: 1, borderColor: '#cfdcf0', fontSize: 14, color: '#111827', fontFamily: fonts.regular, paddingVertical: 0 },
   iconBtn: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
 });

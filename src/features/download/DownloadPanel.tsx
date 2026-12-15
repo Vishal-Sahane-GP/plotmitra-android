@@ -19,8 +19,11 @@ import { downloadJob, finishedText, isRunning, useDownloadJob, type DlPlot, type
 // → "Saved to Download/PlotMitra" with Open / Share / Done. Downloads are a Pro feature.
 // The files are made by downloadJob, so they keep generating when the sheet is closed.
 
-const BLUE = '#0b4aa2';
+/** design.html's blue (dlVals: #004aad) */
+const BLUE = '#004aad';
 const MUTED = '#6b7380';
+/** "Downloads are part of the Pro plan" banner (design) */
+const PRO_RED = '#c01010';
 const GREEN = '#15803d';
 
 /** The three files, in the design's order and words */
@@ -119,7 +122,9 @@ export function DownloadPanel() {
   useEffect(() => {
     if (!open || !isLoggedIn || job.status !== 'idle') return;
     return m.claimPress(async ({ point, lngLat }) => {
-      const feats = await m.queryAt(point, ['all_features_fill']);
+      // The village layer at the same point gives the English village name for the header (design: "Gut 260,
+      // Pirangut"); the plot layer's own names (often Marathi) are still the ones sent for the files
+      const [feats, villages] = await Promise.all([m.queryAt(point, ['all_features_fill']), m.queryAt(point, ['villagesmh_fill'])]);
       const f = feats?.[0];
       if (!f) { setMissed(true); return; }
       const p = f.properties as Record<string, unknown>;
@@ -127,7 +132,8 @@ export function DownloadPanel() {
         village: String(p.villages ?? '').trim(), gut: String(p.guts ?? '').trim() };
       if (!sel.district || !sel.taluka || !sel.village || !sel.gut) { setMissed(true); return; }
       setMissed(false);
-      setPlot({ ...sel, label: plotLabel(sel.gut, sel.village) });
+      const en = String((villages?.[0]?.properties as Record<string, unknown> | undefined)?.village ?? '').trim();
+      setPlot({ ...sel, label: plotLabel(sel.gut, en || sel.village) });
       setFiles(['pdf']);
       const c = bboxCenter(f.geometry) ?? lngLat;
       m.flyTo(c, 16, 1200);
@@ -208,6 +214,16 @@ export function DownloadPanel() {
             </>
           ) : (
             <>
+              {/* Not on Pro: red banner above the files with its own Upgrade (design) */}
+              {!pro && !active && (
+                <View style={s.proBanner}>
+                  <Lock size={13} color={PRO_RED} strokeWidth={2.4} />
+                  <Text style={s.proBannerText} numberOfLines={2}>Downloads are part of the Pro plan</Text>
+                  <Pressable onPress={upgrade} hitSlop={8} accessibilityRole="button" accessibilityLabel="Upgrade to Pro">
+                    <Text style={s.proBannerLink}>Upgrade</Text>
+                  </Pressable>
+                </View>
+              )}
               {cards.map((f) => {
                 const fj = active?.files[f.kind];
                 const on = active ? true : files.includes(f.kind);
@@ -245,12 +261,6 @@ export function DownloadPanel() {
 
               {!active && (
                 <>
-                  {!pro && (
-                    <View style={s.lockNote}>
-                      <Lock size={12} color={MUTED} strokeWidth={2.4} />
-                      <Text style={s.lockText}>Downloads are part of the Pro plan</Text>
-                    </View>
-                  )}
                   {(() => {
                     const live = pro && files.length > 0 && !asking;
                     const fg = live ? '#fff' : '#9aa1ab';
@@ -260,7 +270,7 @@ export function DownloadPanel() {
                     return (
                       <Pressable onPress={startDownload} disabled={pro && !live}
                         style={({ pressed }) => [s.dlBtn, { backgroundColor: live ? BLUE : '#eef0f3' }, pressed && { opacity: 0.9 }]}>
-                        {pro && <Download size={16} color={fg} strokeWidth={2.4} />}
+                        {pro ? <Download size={16} color={fg} strokeWidth={2.4} /> : <Lock size={14} color={fg} strokeWidth={2.4} />}
                         <Text style={[s.dlText, { color: fg }]}>{label}</Text>
                       </Pressable>
                     );
@@ -399,8 +409,9 @@ const s = StyleSheet.create({
   status: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   statusText: { fontSize: 12, fontFamily: fonts.bold },
   retry: { fontSize: 12, color: BLUE, fontFamily: fonts.bold, textDecorationLine: 'underline' },
-  lockNote: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, marginTop: 2 },
-  lockText: { fontSize: 11.5, color: MUTED, fontFamily: fonts.regular },
+  proBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: '#fdeaea' },
+  proBannerText: { flex: 1, fontSize: 12, fontFamily: fonts.bold, color: PRO_RED },
+  proBannerLink: { fontSize: 12, fontFamily: fonts.extrabold, color: PRO_RED },
   dlBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 46, borderRadius: 10, marginTop: 4 },
   dlText: { fontSize: 14, fontFamily: fonts.bold },
   foot: { fontSize: 12, color: MUTED, fontFamily: fonts.regular, textAlign: 'center', marginTop: 4 },

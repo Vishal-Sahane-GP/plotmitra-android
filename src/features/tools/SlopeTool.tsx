@@ -216,8 +216,8 @@ export function SlopeTool() {
                     <Stat label="Min–Max" value={`${Math.round(minE)}–${Math.round(maxE)} m`} />
                   </View>
                   <Text style={s.climb} numberOfLines={1}>
-                    Climb <Text style={s.climbValue}>+{Math.round(gain)} m</Text>
-                    {'  ·  '}Descent <Text style={s.climbValue}>−{Math.round(loss)} m</Text>
+                    {/* design elGain: "+52 / −18 m" */}
+                    Climb / Descent <Text style={s.climbValue}>+{Math.round(gain)} / −{Math.round(loss)} m</Text>
                   </Text>
                   <View style={s.readoutRow}>
                     <Text style={[s.readout, sp && { color: EL_BLUE, fontFamily: fonts.semibold }]} numberOfLines={1}>

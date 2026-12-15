@@ -149,7 +149,9 @@ export const ADMIN_SOURCES: VectorSourceDef[] = [
   {
     id: 'villagesmh_source', path: 'villagesmh', minzoom: 10, maxzoom: 15,
     layers: [
-      { id: 'villagesmh_fill', type: 'fill', 'source-layer': 'villagesmh', minzoom: 15, maxzoom: 22, group: 'always',
+      // Invisible, only read on tap for the English village / taluka / district names: from the plots' first zoom
+      // (14), so a plot found at zoom 14–15 (e.g. a big gut fitted after a search) also gets them
+      { id: 'villagesmh_fill', type: 'fill', 'source-layer': 'villagesmh', minzoom: 14, maxzoom: 22, group: 'always',
         paint: { 'fill-color': '#000', 'fill-opacity': 0 } },
       { id: 'villagesmh_outline', type: 'line', 'source-layer': 'villagesmh', minzoom: 10, group: 'allFeatures',
         paint: { 'line-color': '#a85555', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 0.25, 10, 0.5, 15, 1.5, 18, 2.5], 'line-opacity': 1 } },

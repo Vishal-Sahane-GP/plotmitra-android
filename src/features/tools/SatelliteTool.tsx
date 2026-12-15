@@ -146,23 +146,24 @@ export function SatelliteTool() {
     return (
       <Modal transparent animationType="fade" visible onRequestClose={close}>
         <Pressable style={s.backdrop} onPress={close}>
-          <Pressable style={s.gate} onPress={() => {}}>
-            <View style={s.gateBar}><Gradient3 /></View>
+          {/* Logged out: the design's plain white card (PlotMitra Prototype v2); Free Trial Ended keeps the web look */}
+          <Pressable style={[s.gate, !isLoggedIn && s.gatePlain]} onPress={() => {}}>
+            {isLoggedIn && <View style={s.gateBar}><Gradient3 /></View>}
             <View style={s.gateBody}>
               {!isLoggedIn ? (
                 <>
-                  <View style={s.gateIcon}>
+                  <View style={[s.gateIcon, s.gateIconBlue]}>
                     <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
-                      <Path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" stroke="#a855f7" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+                      <Path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" stroke={GATE_BLUE} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
                     </Svg>
                   </View>
                   <View style={{ alignItems: 'center' }}>
-                    <Text style={s.gateTitle}>Login Required</Text>
+                    <Text style={[s.gateTitle, s.gateTitlePlain]}>Login Required</Text>
                     <Text style={s.gateText}>Please login to access historical satellite imagery</Text>
                   </View>
                   <View style={{ alignSelf: 'stretch', gap: 8 }}>
-                    <Pressable style={s.gateBtn} onPress={() => { close(); events.openLogin.emit(); }}>
-                      <Gradient /><Text style={s.gateBtnText}>Login to Continue</Text>
+                    <Pressable style={({ pressed }) => [s.gateBtn, s.gateBtnSolid, pressed && { opacity: 0.9 }]} onPress={() => { close(); events.openLogin.emit(); }}>
+                      <Text style={s.gateBtnText}>Login to Continue</Text>
                     </Pressable>
                     <Pressable onPress={close} style={{ paddingVertical: 8 }}><Text style={s.closeText}>Close</Text></Pressable>
                   </View>
@@ -246,7 +247,7 @@ export function SatelliteTool() {
 
             <View style={s.sliderRow}>
               <Pressable onPress={() => idx > 0 && change(years[idx - 1])} disabled={idx <= 0} hitSlop={6} accessibilityLabel="Earlier imagery"
-                style={({ pressed }) => [s.step, idx <= 0 && { opacity: 0.4 }, pressed && { backgroundColor: '#f1f3f6' }]}>
+                style={({ pressed }) => [s.step, idx <= 0 && { opacity: 0.35 }, pressed && { backgroundColor: '#f1f3f6' }]}>
                 <ChevronLeft size={16} color="#14181f" strokeWidth={2.4} />
               </Pressable>
               <View style={{ flex: 1 }}>
@@ -274,7 +275,7 @@ export function SatelliteTool() {
                 </View>
               </View>
               <Pressable onPress={() => idx < n - 1 && change(years[idx + 1])} disabled={idx >= n - 1} hitSlop={6} accessibilityLabel="Later imagery"
-                style={({ pressed }) => [s.step, idx >= n - 1 && { opacity: 0.4 }, pressed && { backgroundColor: '#f1f3f6' }]}>
+                style={({ pressed }) => [s.step, idx >= n - 1 && { opacity: 0.35 }, pressed && { backgroundColor: '#f1f3f6' }]}>
                 <ChevronRight size={16} color="#14181f" strokeWidth={2.4} />
               </Pressable>
             </View>
@@ -318,6 +319,9 @@ function Wiggle({ children }: { children: ReactNode }) {
   );
 }
 
+/** Logged-out "Login Required" card's blue (design) */
+const GATE_BLUE = '#0b4aa2';
+
 const s = StyleSheet.create({
   // Bottom card over the nav bar (design: Satellite history)
   card: {
@@ -349,6 +353,11 @@ const s = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.3)', alignItems: 'center', justifyContent: 'center' },
   gate: { width: 288, backgroundColor: '#fff', borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(0,0,0,0.08)', elevation: 16 },
   gateBar: { height: 6 },
+  // Logged-out card (design): plain white, larger corners, no border; blue lock tile, solid blue button
+  gatePlain: { width: 295, borderRadius: 20, borderWidth: 0 },
+  gateIconBlue: { backgroundColor: '#eef3fb' },
+  gateTitlePlain: { fontSize: 17, color: '#14181f' },
+  gateBtnSolid: { backgroundColor: GATE_BLUE, paddingVertical: 12, elevation: 0 },
   gateBody: { padding: 24, alignItems: 'center', gap: 16 },
   gateIcon: { width: 48, height: 48, borderRadius: 16, backgroundColor: '#faf5ff', alignItems: 'center', justifyContent: 'center' },
   crownBox: { width: 56, height: 56, borderRadius: 16, backgroundColor: '#fefce8', alignItems: 'center', justifyContent: 'center' },

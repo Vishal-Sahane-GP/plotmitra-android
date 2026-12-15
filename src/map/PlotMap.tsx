@@ -43,12 +43,24 @@ const setAuthHeader = (token: string) => TransformRequestManager.addHeader({
   value: `Bearer ${token}`,
 });
 
+/** Registers the header for a token, or removes it when signed out. Always called before the
+ *  token reaches state, so nothing renders with a token whose header isn't in place yet.
+ *  Same id → updated in place on refresh, so the sources need no remount. */
+const applyAuthHeader = (token: string | null) => {
+  if (token) setAuthHeader(token);
+  else { try { TransformRequestManager.removeHeader(AUTH_HEADER_ID); } catch { /* not set */ } }
+};
+
 /** Keeps the Authorization header on tiles.geopulsea.com requests in sync with the session */
 function useTileAuth() {
-  const [token, setToken] = useState<string | null>(getCurrentAccessToken());
-  // True once the header is registered; tile sources mount only after that, so their very
+  const [token, setToken] = useState<string | null>(() => {
+    const t = getCurrentAccessToken();
+    applyAuthHeader(t);
+    return t;
+  });
+  // The header is registered whenever there's a token; tile sources mount only then, so their very
   // first requests already carry the token (a tile that got 401 is not requested again)
-  const [headerReady, setHeaderReady] = useState(false);
+  const headerReady = !!token;
   // App came back with an expired token: tiles asked for before the renewal got 401 and MapLibre
   // won't ask again, so once the new token arrives the token-header sources are reloaded once.
   const staleOnResume = useRef(false);
@@ -61,26 +73,16 @@ function useTileAuth() {
       staleOnResume.current = !!exp && exp * 1000 - Date.now() < 60_000;
     });
     const off = onAccessTokenChange((t) => {
+      // Header first, so the (reloaded) sources' next requests already carry the new token
+      applyAuthHeader(t);
       if (t && staleOnResume.current) {
         staleOnResume.current = false;
-        // Header first, so the reloaded sources' first requests already carry the new token
-        setAuthHeader(t);
         setReload((n) => n + 1);
       }
       setToken(t);
     });
     return () => { sub.remove(); off(); };
   }, []);
-  useEffect(() => {
-    if (token) {
-      // Same id → updated in place on refresh, so the sources need no remount
-      setAuthHeader(token);
-      setHeaderReady(true);
-    } else {
-      try { TransformRequestManager.removeHeader(AUTH_HEADER_ID); } catch { /* not set */ }
-      setHeaderReady(false);
-    }
-  }, [token]);
   return { token, headerReady, reload };
 }
 

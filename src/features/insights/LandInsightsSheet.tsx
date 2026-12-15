@@ -8,18 +8,19 @@ import {
 } from 'lucide-react-native';
 import { C, Handle, Sheet, useBackClose, useToast } from '@/components/ui';
 import { Gradient } from '@/components/Gradient';
+import { BlurredText } from '@/components/BlurredText';
 import Svg, { Circle as SvgCircle, Path } from 'react-native-svg';
 import { cachedFile, isLockError } from '@/lib/planRequest';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
-import { parcelKey, parcelPlace, type Parcel } from '@/lib/types';
+import { parcelKey, type Parcel } from '@/lib/types';
 import { defaultBookmarkName } from '@/lib/bookmarks';
 import { useCachedRequest } from '@/lib/useCachedRequest';
 import * as Clipboard from 'expo-clipboard';
 import { fmtArea } from '@/features/tools/MeasureTool';
 import { reportJob, useReportJob } from '@/features/plot/reportJob';
 import { useAuth } from '@/auth/AuthContext';
-import { isActivePro } from '@/lib/plans';
+import { isActivePro, isPlanActive } from '@/lib/plans';
 import { useMapState } from '@/map/MapContext';
 import { googleMapsLink } from '@/features/plot/ShareLocationCard';
 import { useSaveParcel } from '@/features/plot/useSaveParcel';
@@ -30,17 +31,20 @@ import {
   type Geometry, type ParcelInfo,
 } from './requests';
 import { inDegrees, parseKml, type KmlFeature } from './kml';
+import { GovernsCard } from './GovernsCard';
 import type { CheckArea } from '@/lib/events';
 
 /** "Land Insights" (lightbulb tab): selected plot, uploaded KML, or a shape drawn on the map */
 // Layout follows the web app's mobile panel (PdfPanel.jsx + ProKMLPanel.jsx): it slides up from the
 // bottom of the screen over the nav bar, max 70% high.
-export function LandInsightsSheet({ visible, onClose, onHeight, area = null, onPickPlot, onDrawArea, onClearArea }: {
+export function LandInsightsSheet({ visible, onClose, onHeight, area = null, onPickPlot, onDrawArea, onClearArea, governsOpen, onGovernsOpen }: {
   visible: boolean; onClose: () => void; onHeight?: (h: number) => void;
   /** A custom area drawn with the Measure tool ("Check this area") */
   area?: CheckArea | null;
   /** "Check any land" choices: Tap a plot (closes the sheet) / Draw an area (opens Measure in Area mode) */
   onPickPlot: () => void; onDrawArea: () => void; onClearArea: () => void;
+  /** "Who governs this land?" sheet, opened from the plot card's authority chip; left out = the card opens it itself */
+  governsOpen?: boolean; onGovernsOpen?: (open: boolean) => void;
 }) {
   const { isLoggedIn } = useAuth();
   const m = useMapState();
@@ -81,7 +85,7 @@ export function LandInsightsSheet({ visible, onClose, onHeight, area = null, onP
 
   return (
     <Sheet visible={visible} onClose={onClose} bottom={showNaming ? kbH : 0} maxHeight="70%" backdrop={false} zIndex={60} elevation={20} onHeight={onHeight}
-      style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#f3f4f6' }}>
+      style={{ borderTopLeftRadius: 20, borderTopRightRadius: 20, borderTopWidth: 1, borderColor: '#f3f4f6' }}>
       {/* White header with a divider (PlotMitra Prototype v2) */}
       <Handle />
       {plotView ? <PlotHeader parcel={parcel!} onClose={onClose} {...headerProps} /> : (
@@ -101,11 +105,11 @@ export function LandInsightsSheet({ visible, onClose, onHeight, area = null, onP
           onSaved={() => { setNaming(false); toast.show('Plot saved'); }} />
       )}
       {showSharing && <ShareBar parcel={parcel!} onDone={() => setSharing(false)} />}
-      <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 12, paddingTop: plotView ? 12 : 8, paddingBottom: plotView ? 12 : 12 + insets.bottom, gap: 12 }} keyboardShouldPersistTaps="handled">
+      <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 12, paddingTop: 8, paddingBottom: plotView ? 12 : 12 + insets.bottom, gap: 12 }} keyboardShouldPersistTaps="handled">
         {!isLoggedIn ? (
           <LoginGate text="Please login to view land insights" items={['Owner Info', 'Ready Reckoner Rate', 'Affected Layer']}
             onLogin={() => { onClose(); events.openLogin.emit(); }} />
-        ) : parcel ? <ParcelView parcel={parcel} onToast={(msg) => toast.show(msg)} /> : <ToolsView active={visible} area={area} onPickPlot={onPickPlot} onDrawArea={onDrawArea} onClearArea={onClearArea} />}
+        ) : parcel ? <ParcelView parcel={parcel} onToast={(msg) => toast.show(msg)} governsOpen={visible && governsOpen} onGovernsOpen={onGovernsOpen} /> : <ToolsView active={visible} area={area} onPickPlot={onPickPlot} onDrawArea={onDrawArea} onClearArea={onClearArea} />}
       </ScrollView>
       {plotView && <GenerateReport parcel={parcel!} bottomInset={insets.bottom} />}
       {toast.node}
@@ -129,11 +133,11 @@ function HeaderActions({ parcel, big, onSaveNew, onRemoved, sharing, onShare }: 
     <>
       <Pressable onPress={onBookmark} disabled={saving} accessibilityLabel={saved ? 'Remove bookmark' : 'Save plot'}
         style={({ pressed }) => [s.iconBtn, big && s.iconBtnBig, (saved || pressed) && s.iconBtnOn, saving && { opacity: 0.6 }]}>
-        <Bookmark size={big ? 18 : 16} color={big && !saved ? '#374151' : '#0b4aa2'} fill={saved ? '#0b4aa2' : 'none'} strokeWidth={2} />
+        <Bookmark size={big ? 17 : 16} color={big && !saved ? '#4a5260' : '#0b4aa2'} fill={saved ? '#0b4aa2' : 'none'} strokeWidth={2} />
       </Pressable>
       <Pressable onPress={onShare} accessibilityLabel="Share" accessibilityState={{ expanded: sharing }}
         style={({ pressed }) => [s.iconBtn, big && s.iconBtnBig, pressed && s.iconBtnOn, sharing && s.shareOpen]}>
-        <Share2 size={big ? 18 : 16} color={sharing ? '#0b4aa2' : '#374151'} strokeWidth={2} />
+        <Share2 size={16} color={sharing ? '#0b4aa2' : big ? '#4a5260' : '#374151'} strokeWidth={2} />
       </Pressable>
     </>
   );
@@ -257,6 +261,8 @@ function InsightBlocks({ info, geometry, zone = true, mhAuthority }: {
 // requests as those panels (shared cache), so nothing is fetched twice.
 
 const D_BLUE = '#004aad';
+/** Locked cards' pill (design.html) */
+const LOCK_RED = '#e81515';
 
 /** Plot area in m² from the outline on the map (approximate, see MapContext.SelectedShape); null until found */
 function usePlotArea(parcel: Parcel) {
@@ -326,10 +332,11 @@ function ShareBar({ parcel, onDone }: { parcel: Parcel; onDone: () => void }) {
   );
 }
 
-/** "Gut 260" over "Pirangut · Mulshi · Pune · 0.42 ha", square Bookmark / Share, grey round ✕ */
+/** "Gut 260" over "Pirangut · Pune · 0.42 ha", square Bookmark / Share, grey round ✕ */
 function PlotHeader({ parcel, onClose, ...save }: { parcel: Parcel; onClose: () => void } & SaveHandlers) {
   const areaM2 = usePlotArea(parcel);
-  const sub = [parcelPlace(parcel), areaM2 ? fmtArea(areaM2) : null].filter(Boolean).join(' · ');
+  // Village · district · area, no taluka (design: "Pirangut · Pune · 0.42 ha")
+  const sub = [parcel.villageEn || parcel.village, parcel.districtEn || parcel.district, areaM2 ? fmtArea(areaM2) : null].filter(Boolean).join(' · ');
   return (
     <View style={s.plotHeader}>
       <View style={{ flex: 1 }}>
@@ -339,7 +346,7 @@ function PlotHeader({ parcel, onClose, ...save }: { parcel: Parcel; onClose: () 
       <HeaderActions parcel={parcel} big {...save} />
       <Pressable onPress={onClose} hitSlop={8} accessibilityLabel="Close"
         style={({ pressed }) => [s.plotClose, pressed && { backgroundColor: '#dfe2e7' }]}>
-        <X size={18} color="#374151" strokeWidth={2.4} />
+        <X size={16} color="#2b313b" strokeWidth={2.4} />
       </Pressable>
     </View>
   );
@@ -377,7 +384,9 @@ type CardKey = 'risk' | 'rate' | 'owner';
 const coordText = (lat: number, lng: number) =>
   `${Math.abs(lat).toFixed(6)}°${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lng).toFixed(6)}°${lng >= 0 ? 'E' : 'W'}`;
 
-function ParcelView({ parcel, onToast }: { parcel: Parcel; onToast: (msg: string) => void }) {
+function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen }: {
+  parcel: Parcel; onToast: (msg: string) => void; governsOpen?: boolean; onGovernsOpen?: (open: boolean) => void;
+}) {
   const c = parcel.coordinates;
   const geometry = useMemo(() => pointGeometry(c.lng, c.lat), [c.lng, c.lat]);
   const info = useMemo(() => parcelInfo(parcel), [parcel]);
@@ -395,8 +404,12 @@ function ParcelView({ parcel, onToast }: { parcel: Parcel; onToast: (msg: string
   const changeYear = (y: string) => { setYear(y); setPicked(null); };
 
   const risks = useCachedRequest<any>(risksKey(geometry), () => fetchRisks(geometry));
+  // Owners are a Basic feature (Basic and Pro): without an active paid plan the card is locked from the start,
+  // as in the design, and the count isn't even asked for (a `null` key waits)
+  const { user } = useAuth();
+  const ownersByPlan = isPlanActive(user);
   // Only the number here (land/owners/count, not a plan use); the owners list loads when the card is opened
-  const ownerCount = useCachedRequest<{ owner_count: number }>(ownerCountKey(info), () => fetchOwnerCount(info!));
+  const ownerCount = useCachedRequest<{ owner_count: number }>(ownersByPlan ? ownerCountKey(info) : null, () => fetchOwnerCount(info!));
   const rates = useCachedRequest<any>(ratesKey(info, year), () => fetchRates(info!, year));
 
   // Restrictions
@@ -409,10 +422,11 @@ function ParcelView({ parcel, onToast }: { parcel: Parcel; onToast: (msg: string
   const rate = rates.data ? pickRate(rates.data, picked) : null;
   const total = estimate(rate, areaM2);
   const rateLocked = !!rates.error && isLockError(rates.error);
-  // Owners: locked once the owners list answers "plan required" for this plot (the count alone is no plan use)
+  // Owners: locked without a paid plan; with one, still locked if the owners list answers "plan required"
+  // for this plot (the server has the last word, e.g. a plan that ended since the profile was loaded)
   const [ownersLockedFor, setOwnersLockedFor] = useState<string | null>(null);
   const oKey = ownersKey(info);
-  const ownersLocked = !!oKey && ownersLockedFor === oKey;
+  const ownersLocked = !ownersByPlan || (!!oKey && ownersLockedFor === oKey);
 
   // Design: "Coordinates copied", and the copy icon is a green ✓ for 1.5 s
   const [copied, setCopied] = useState(false);
@@ -427,9 +441,9 @@ function ParcelView({ parcel, onToast }: { parcel: Parcel; onToast: (msg: string
   };
 
   return (
-    <View style={{ gap: 10 }}>
+    <View style={{ gap: 12 }}>
       <RestrictionBar loading={risks.loading} locked={riskLocked} failed={!!risks.error && !riskLocked}
-        matched={matched} checked={checked} hasData={!!risks.data} onOpen={() => setOpen('risk')} />
+        matched={matched} checked={checked} hasData={!!risks.data} onOpen={() => setOpen('risk')} onUpgrade={upgrade} />
 
       {/* Authority and Zone cards: not in the design's plot view (user's choice, 2026-12-12); kept here to turn back on.
           The KML / drawn-shape views still show them (InsightBlocks).
@@ -437,11 +451,13 @@ function ParcelView({ parcel, onToast }: { parcel: Parcel; onToast: (msg: string
       <ZoneCard geometry={geometry} onUpgrade={upgrade} />
       */}
 
+      {/* The cards, 8 apart (design.html) */}
+      <View style={{ gap: 8 }}>
       <InsightCard icon={House} label="What can I build here?" onPress={() => onToast('Coming soon')}
-        value={<><Text style={s.soon}>Coming soon</Text><Text style={s.cardSub}>  Permitted use & FSI</Text></>} />
+        value={<SoonValue sub="Permitted use & FSI" />} />
 
       <InsightCard icon={TriangleAlert} label="Any restrictions?" open={open === 'risk'} onPress={() => toggle('risk')}
-        loading={risks.loading} locked={riskLocked} tier="PRO" onUpgrade={upgrade} failed={!!risks.error && !riskLocked}
+        loading={risks.loading} locked={riskLocked} lockedText="2 found of 24" tier="PRO" onUpgrade={upgrade} failed={!!risks.error && !riskLocked}
         value={risks.data ? (
           <>
             <Text style={[s.cardValue, { color: matched ? '#c01010' : '#1b7a3a' }]}>{matched ? `${matched} found` : 'All clear'}</Text>
@@ -451,9 +467,12 @@ function ParcelView({ parcel, onToast }: { parcel: Parcel; onToast: (msg: string
         <RisksList data={risks.data} loading={risks.loading} error={risks.error} onUpgrade={upgrade} />
       </InsightCard>
 
+      {/* Opens its own sheet (design), so it is not part of the one-open-at-a-time cards */}
+      <GovernsCard parcel={parcel} open={governsOpen} onOpenChange={onGovernsOpen} />
+
       {/* While another year loads, the card keeps its place and the panel shows the loading (year chips stay) */}
       <InsightCard icon={IndianRupee} label="Ready Reckoner Rate" open={open === 'rate'} onPress={() => toggle('rate')}
-        loading={rates.loading && open !== 'rate'} locked={rateLocked && open !== 'rate'} tier="BASIC" onUpgrade={upgradeBasic}
+        loading={rates.loading && open !== 'rate'} locked={rateLocked && open !== 'rate'} lockedText="₹98.7 L" tier="BASIC" onUpgrade={upgradeBasic}
         failed={!!rates.error && !rateLocked && open !== 'rate'}
         value={rates.loading ? <Text style={[s.cardValue, s.cardNone, { fontSize: 14 }]}>Loading…</Text>
           : rates.error ? <Text style={[s.cardValue, s.cardNone, { fontSize: 14 }]}>{rateLocked ? 'Locked' : 'Not available'}</Text>
@@ -461,7 +480,7 @@ function ParcelView({ parcel, onToast }: { parcel: Parcel; onToast: (msg: string
             <Text style={s.cardValue}>{total != null ? `₹${fmtLakh(total)}` : rateText(rate)}</Text>
           ) : <Text style={[s.cardValue, s.cardNone]}>No rates</Text>) : null}
         sub={!rates.loading && !rates.error && rate ? (
-          <Text style={s.cardSub} numberOfLines={1}>
+          <Text style={s.rateSub} numberOfLines={1}>
             {total != null && <Text style={s.cardSubBold}>{rateText(rate)}</Text>}
             {total != null ? ' · ' : ''}{rate.label} · RR {shortYear(year)}
           </Text>
@@ -471,7 +490,7 @@ function ParcelView({ parcel, onToast }: { parcel: Parcel; onToast: (msg: string
       </InsightCard>
 
       <InsightCard icon={User} label="Who owns it?" open={open === 'owner'} onPress={() => toggle('owner')}
-        loading={ownerCount.loading} locked={ownersLocked} tier="BASIC" onUpgrade={upgradeBasic}
+        loading={ownerCount.loading} locked={ownersLocked} lockedText="3 owners · Patil +2" tier="BASIC" onUpgrade={upgradeBasic}
         value={ownerCount.data ? (
           <Text style={[s.cardValue, !owners && s.cardNone]}>{owners ? `${owners} owner${owners > 1 ? 's' : ''}` : 'No records'}</Text>
           // No number (count not available): the list still opens from the card
@@ -480,24 +499,35 @@ function ParcelView({ parcel, onToast }: { parcel: Parcel; onToast: (msg: string
       </InsightCard>
 
       <InsightCard icon={Grid2x2Check} label="Nearby sanctioned layouts" onPress={() => onToast('Coming soon')}
-        value={<><Text style={s.soon}>Coming soon</Text><Text style={s.cardSub}>  within 1 km</Text></>} />
+        value={<SoonValue sub="within 1 km" />} />
+      </View>
 
       {/* The plot's point, tap to copy (design) */}
       <Pressable onPress={copyCoords} hitSlop={6} accessibilityLabel="Copy coordinates" style={({ pressed }) => [s.coords, pressed && { opacity: 0.6 }]}>
         <Text style={s.coordsText}>{coordText(c.lat, c.lng)}</Text>
-        {copied ? <Check size={12} color="#22c55e" strokeWidth={2.6} /> : <Copy size={12} color="#6b7380" strokeWidth={2} />}
+        {copied ? <Check size={12} color="#22c55e" strokeWidth={2.6} /> : <Copy size={12} color="#9aa1ab" strokeWidth={2} />}
       </Pressable>
     </View>
   );
 }
 
-/** "Checking restriction layers…" / "● 2 restrictions found ›" / "No restrictions found" / "Restriction check needs Pro" */
-function RestrictionBar({ loading, locked, failed, matched, checked, hasData, onOpen }: {
-  loading: boolean; locked: boolean; failed: boolean; matched: number; checked?: number; hasData: boolean; onOpen: () => void;
+/** "Checking restriction layers…" / "● 2 restrictions found ›" / "No restrictions found" / "Restriction check needs Pro ›"
+ *  (locked: opens Choose Your Plan with Pro picked, like the locked card) */
+function RestrictionBar({ loading, locked, failed, matched, checked, hasData, onOpen, onUpgrade }: {
+  loading: boolean; locked: boolean; failed: boolean; matched: number; checked?: number; hasData: boolean; onOpen: () => void; onUpgrade: () => void;
 }) {
   if (failed) return null;
-  const st = locked ? { txt: 'Restriction check needs Pro', c: '#4a5260', bg: '#f5f7fb', arrow: false }
-    : loading || !hasData ? { txt: `Checking ${checked ?? ''}${checked ? ' ' : ''}restriction layers…`, c: '#6b7380', bg: '#f5f7fb', arrow: false }
+  if (locked) {
+    return (
+      <Pressable onPress={onUpgrade} accessibilityRole="button" accessibilityHint="Opens the plans"
+        style={({ pressed }) => [s.bar, { backgroundColor: '#f5f7fb' }, pressed && { opacity: 0.85 }]}>
+        <View style={[s.barDot, { backgroundColor: '#4a5260' }]} />
+        <Text style={[s.barText, { color: '#4a5260' }]}>Restriction check needs Pro</Text>
+        <ChevronRight size={16} color="#4a5260" strokeWidth={2.4} />
+      </Pressable>
+    );
+  }
+  const st = loading || !hasData ? { txt: `Checking ${checked ?? ''}${checked ? ' ' : ''}restriction layers…`, c: '#6b7380', bg: '#f5f7fb', arrow: false }
     : matched ? { txt: `${matched} restriction${matched > 1 ? 's' : ''} found`, c: '#c01010', bg: '#fdeaea', arrow: true }
     : { txt: 'No restrictions found', c: '#1b7a3a', bg: '#eefaf2', arrow: false };
   return (
@@ -510,27 +540,35 @@ function RestrictionBar({ loading, locked, failed, matched, checked, hasData, on
   );
 }
 
+/** "Coming soon" pill and a grey note after it (design.html) */
+function SoonValue({ sub }: { sub: string }) {
+  return (
+    <View style={s.soonRow}>
+      <Text style={s.soon}>Coming soon</Text>
+      <Text style={s.soonSub} numberOfLines={1}>{sub}</Text>
+    </View>
+  );
+}
+
 /**
- * Summary card: light-blue icon box, grey question, bold answer (or "Loading…" / a lock with the plan
- * tier / "Not available"), ⌄ when it opens; `children` show under it when open.
+ * Summary card: light-blue icon box, grey question, bold answer (or "Loading…" / "Not available"), ⌄ when it
+ * opens; `children` show under it when open. Locked (design.html): the answer greyed out as placeholder text
+ * (`lockedText`) blurred as in the design, and a red pill with the plan tier where the ⌄ would be.
+ * `lockedText` is sample text, not this plot's data (a locked request returns none).
  */
-function InsightCard({ icon: Icon, label, value, sub, open, onPress, loading, locked, tier, onUpgrade, failed, children }: {
+function InsightCard({ icon: Icon, label, value, sub, open, onPress, loading, locked, lockedText, tier, onUpgrade, failed, children }: {
   icon: typeof House; label: string; value?: React.ReactNode; sub?: React.ReactNode; open?: boolean; onPress?: () => void;
-  loading?: boolean; locked?: boolean; tier?: string; onUpgrade?: () => void; failed?: boolean; children?: React.ReactNode;
+  loading?: boolean; locked?: boolean; lockedText?: string; tier?: string; onUpgrade?: () => void; failed?: boolean; children?: React.ReactNode;
 }) {
   const expandable = !!children && !locked;
   return (
     <View style={s.card}>
       <Pressable onPress={locked ? onUpgrade : onPress} style={({ pressed }) => [s.cardHead, pressed && { backgroundColor: '#f7f9fc' }]}>
-        <View style={s.cardIcon}><Icon size={18} color={D_BLUE} strokeWidth={2} /></View>
-        <View style={{ flex: 1 }}>
+        <View style={s.cardIcon}><Icon size={16} color={D_BLUE} strokeWidth={2} /></View>
+        <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={s.cardLabel}>{label}</Text>
           {locked ? (
-            <View style={s.cardRow}>
-              <Lock size={13} color="#6b7380" strokeWidth={2.4} />
-              <Text style={[s.cardValue, s.cardNone, { fontSize: 14 }]}> Locked</Text>
-              {!!tier && <Text style={s.tier}>{tier}</Text>}
-            </View>
+            <View style={s.lockedValue}><BlurredText>{lockedText || 'Locked value'}</BlurredText></View>
           ) : loading ? (
             <View style={s.cardRow}><ActivityIndicator size="small" color={D_BLUE} /><Text style={s.cardSub}>  Loading…</Text></View>
           ) : failed ? (
@@ -542,6 +580,12 @@ function InsightCard({ icon: Icon, label, value, sub, open, onPress, loading, lo
             </>
           )}
         </View>
+        {locked && (
+          <View style={s.lockPill}>
+            <Lock size={12} color={LOCK_RED} strokeWidth={2.4} />
+            <Text style={s.lockPillText}>{tier || 'PRO'}</Text>
+          </View>
+        )}
         {expandable && (
           <ChevronDown size={18} color="#9aa1ab" strokeWidth={2.2} style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }} />
         )}
@@ -863,38 +907,42 @@ const s = StyleSheet.create({
   err: { fontSize: 12, color: '#dc2626', fontFamily: fonts.semibold, textAlign: 'center' },
   // Selected plot (PlotMitra Prototype v2)
   plotHeader: {
-    flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 16, paddingTop: 2, paddingBottom: 12,
+    flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingTop: 2, paddingBottom: 10,
     borderBottomWidth: 1, borderBottomColor: '#eef0f3', backgroundColor: '#fff',
   },
-  plotTitle: { fontSize: 18, fontFamily: fonts.extrabold, color: '#14181f' },
+  plotTitle: { fontSize: 17, fontFamily: fonts.extrabold, color: '#14181f' },
   plotSub: { fontSize: 12, fontFamily: fonts.regular, color: '#6b7380', marginTop: 1 },
   iconBtnBig: { width: 36, height: 36, borderRadius: 10 },
   plotClose: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: '#eceef1' },
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10 },
-  barDot: { width: 7, height: 7, borderRadius: 4 },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10 },
+  barDot: { width: 8, height: 8, borderRadius: 4 },
   barText: { flex: 1, fontSize: 13, fontFamily: fonts.bold },
   card: { borderWidth: 1, borderColor: '#e6e9ee', borderRadius: 12, backgroundColor: '#fff', overflow: 'hidden' },
-  cardHead: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 12 },
-  cardIcon: { width: 36, height: 36, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: '#eef3fb' },
-  cardLabel: { fontSize: 11, fontFamily: fonts.semibold, color: '#6b7380', marginBottom: 3 },
+  cardHead: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10 },
+  cardIcon: { width: 32, height: 32, borderRadius: 9, alignItems: 'center', justifyContent: 'center', backgroundColor: '#eef3fb' },
+  cardLabel: { fontSize: 11, fontFamily: fonts.bold, color: '#6b7380', marginBottom: 2 },
   cardRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' },
-  cardValue: { fontSize: 16, fontFamily: fonts.extrabold, color: '#14181f' },
+  cardValue: { fontSize: 15, fontFamily: fonts.extrabold, color: '#14181f' },
   cardNone: { color: '#9aa1ab' },
-  cardSub: { fontSize: 11, fontFamily: fonts.regular, color: '#6b7380' },
-  cardSubBold: { fontFamily: fonts.bold, color: '#374151' },
+  cardSub: { fontSize: 12, fontFamily: fonts.regular, color: '#6b7380' },
+  rateSub: { fontSize: 12, fontFamily: fonts.regular, color: '#4a5260', marginTop: 1 },
+  lockedValue: { marginTop: 2 },
+  lockPill: {
+    flexDirection: 'row', alignItems: 'center', gap: 4, height: 28, paddingHorizontal: 10, borderRadius: 999, backgroundColor: '#fdeaea',
+  },
+  lockPillText: { fontSize: 11, fontFamily: fonts.extrabold, color: LOCK_RED },
+  soonRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 1, flexShrink: 1 },
+  soonSub: { flexShrink: 1, fontSize: 12, fontFamily: fonts.regular, color: '#6b7380' },
+  cardSubBold: { fontFamily: fonts.bold, color: '#14181f' },
   cardBody: { paddingHorizontal: 12, paddingBottom: 12, borderTopWidth: 1, borderTopColor: '#eef0f3', paddingTop: 8 },
   soon: {
-    fontSize: 11, fontFamily: fonts.bold, color: D_BLUE, backgroundColor: '#e6eefa',
-    paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, overflow: 'hidden',
-  },
-  tier: {
-    marginLeft: 8, fontSize: 9, fontFamily: fonts.extrabold, color: '#9a5b00', backgroundColor: '#fff4e0',
-    paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, overflow: 'hidden', letterSpacing: 0.4,
+    fontSize: 11, fontFamily: fonts.extrabold, color: D_BLUE, backgroundColor: '#eef3fb',
+    paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden',
   },
   genWrap: { paddingHorizontal: 12, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#eef0f3', backgroundColor: '#fff' },
-  genBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 48, borderRadius: 12, backgroundColor: D_BLUE },
-  genText: { fontSize: 15, fontFamily: fonts.bold, color: '#fff' },
-  coords: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 6 },
+  genBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 44, borderRadius: 12, backgroundColor: D_BLUE },
+  genText: { fontSize: 14, fontFamily: fonts.bold, color: '#fff' },
+  coords: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 2 },
   coordsText: { fontSize: 11, fontFamily: 'monospace', color: '#6b7380' },
   nameBar: { marginHorizontal: 12, marginTop: 8, padding: 12, gap: 8, borderRadius: 12, borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#f5f8fd' },
   nameLabel: { fontSize: 12, fontFamily: fonts.semibold, color: '#4a5260' },

@@ -5,8 +5,12 @@ import { area as turfArea, featureCollection, polygon as turfPolygon, simplify a
 import type { Parcel, PlaceSelection } from '@/lib/types';
 import { analytics } from '@/lib/analytics';
 import { getRestoredSession, isSessionFresh, updateSession } from '@/lib/session';
+import { kv } from '@/lib/kv';
 import { useAuth } from '@/auth/AuthContext';
 import { BASEMAPS, DEFAULT_VISIBILITY, OVERLAY_KEYS, type Basemap, type LayerVisibility } from './layers';
+
+/** Set once the saved Maharashtra Authorities "on" from before 2026-12-15 has been reset (see the restore) */
+const AUTHORITIES_RESET_KEY = 'authorities_reset_v1';
 
 export type Tool = 'none' | 'measure' | 'slope' | 'satellite' | 'download' | 'draw' | 'compare';
 
@@ -166,6 +170,9 @@ const trackLayer = (name: string, layer: string, enabled: boolean) =>
   analytics.trackEvent('layer_toggle', 'interaction', `${name} ${enabled ? 'Enabled' : 'Disabled'}`, { layer, enabled });
 
 const str = (v: unknown) => (v == null ? null : String(v).trim() || null);
+/** Plot found but not its village (village tiles still loading): tries again, this many times this far apart */
+const VILLAGE_RETRIES = 4;
+const VILLAGE_RETRY_MS = 250;
 
 export function MapProvider({ children }: { children: ReactNode }) {
   const mapRef = useRef<MapRef | null>(null);
@@ -273,27 +280,30 @@ export function MapProvider({ children }: { children: ReactNode }) {
   // Camera, basemap and layers always come back; the selected plot only if the user left < 30 min ago
   // (the map screen then shows its plot card, as on a tap). Runs once per app start.
   const { ready, isLoggedIn } = useAuth();
-  const restoreRan = useRef(false);
+  // Applied while rendering (React's "adjust state when an input changes" pattern) rather than in an
+  // effect: `restored` guards it to once, and the values are in place before the children render.
   const [restored, setRestored] = useState(false);
-  useEffect(() => {
-    if (!ready || restoreRan.current) return;
-    restoreRan.current = true;
+  const [restoredCamera, setRestoredCamera] = useState<{ zoom: number; center: [number, number] } | null>(null);
+  if (ready && !restored) {
+    setRestored(true);
     const s = getRestoredSession();
     if (isLoggedIn) {
       if (s.camera) {
         const { zoom, center } = s.camera;
-        zoomRef.current = zoom;
-        centerRef.current = center;
-        trackedZoom.current = zoom;   // no "zoom" analytics event for the restore itself
+        setRestoredCamera({ zoom, center });
         setLiveZoom(Math.round(zoom * 10) / 10);
         setAtPlotZoom(zoom >= PLOT_ZOOM);
       }
       if (s.basemap && s.basemap in BASEMAPS) setBasemap_(s.basemap as Basemap);
       const savedVis = s.visibility;
+      // Once per install: Maharashtra Authorities used to be switched on for every Pro user and saved that
+      // way, so a saved "on" from before isn't the user's choice: it starts off (stays at the default) once
+      const resetAuthorities = !kv.get(AUTHORITIES_RESET_KEY);
       if (savedVis) {
         setVisibility((v) => {
           const next = { ...v };
           (Object.keys(DEFAULT_VISIBILITY) as (keyof LayerVisibility)[]).forEach((k) => {
+            if (k === 'authorities' && resetAuthorities) return;
             if (typeof savedVis[k] === 'boolean') next[k] = savedVis[k];
           });
           return next;
@@ -303,8 +313,20 @@ export function MapProvider({ children }: { children: ReactNode }) {
       if (typeof s.opacity === 'number' && s.opacity >= 0 && s.opacity <= 1) setOpacity(s.opacity);
       if (isSessionFresh() && s.parcel?.coordinates) setSelectedParcel(s.parcel);
     }
-    setRestored(true);
-  }, [ready, isLoggedIn]);
+  }
+  // Refs can't be written during render, so the restored camera reaches them right after that commit
+  useEffect(() => {
+    if (!restoredCamera) return;
+    zoomRef.current = restoredCamera.zoom;
+    centerRef.current = restoredCamera.center;
+    trackedZoom.current = restoredCamera.zoom;   // no "zoom" analytics event for the restore itself
+  }, [restoredCamera]);
+
+  // The one-time Maharashtra Authorities reset above is done (from now on a saved "on" is the user's choice).
+  // Only after a logged-in restore: that is when a saved snapshot is applied.
+  useEffect(() => {
+    if (restored && isLoggedIn && !kv.get(AUTHORITIES_RESET_KEY)) kv.set(AUTHORITIES_RESET_KEY, '1');
+  }, [restored, isLoggedIn]);
 
   // Keep the snapshot up to date (the camera is saved by PlotMap when a move ends)
   useEffect(() => {
@@ -389,7 +411,18 @@ export function MapProvider({ children }: { children: ReactNode }) {
     // The map went away (background, unmount) while the queries ran: no plot from a half answer
     if (gen !== mapGen.current || !readyRef.current) return null;
     const p = (plots[0]?.properties ?? {}) as Record<string, unknown>;
-    const vp = villages[0]?.properties as Record<string, unknown> | undefined;
+    let vp = villages[0]?.properties as Record<string, unknown> | undefined;
+    // The English names come from the village layer. Right after a search flies here its tiles can still be
+    // loading while the plot's are in: wait a little for them (the point is worked out again in case the map moved)
+    for (let i = 0; !vp && plots.length > 0 && i < VILLAGE_RETRIES; i++) {
+      await new Promise((r) => setTimeout(r, VILLAGE_RETRY_MS));
+      if (gen !== mapGen.current || !readyRef.current) return null;
+      const pt = await nativeCall((map) => map.project(lngLat) as Promise<[number, number]>);
+      if (gen !== mapGen.current || !readyRef.current) return null;
+      if (!pt) break;
+      vp = ((await queryAt(pt, ['villagesmh_fill'])) ?? [])[0]?.properties as Record<string, unknown> | undefined;
+    }
+    if (gen !== mapGen.current || !readyRef.current) return null;
     const ap = authorities[0]?.properties as Record<string, unknown> | undefined;
     // All text is the DB's own values (same as the web app, addLayers.js):
     // 1. maharashtra_authorities (name / category / district): city, council or Nagar Panchayat
@@ -417,8 +450,10 @@ export function MapProvider({ children }: { children: ReactNode }) {
       districtEn: str(vp?.district) || str(p.districts),
       coordinates: { lng: lngLat[0], lat: lngLat[1] },
       authority,
+      // "Who governs this land?" (Land Insights): the region row even when a town matched above
+      planningRegion: rp ? { name: str(rp.authorityname)!, type: str(rp.authoritytype) } : null,
     };
-  }, [queryAt]);
+  }, [queryAt, nativeCall]);
 
   const project = useCallback((c: [number, number]) =>
     nativeCall((map) => map.project(c) as Promise<[number, number]>), [nativeCall]);

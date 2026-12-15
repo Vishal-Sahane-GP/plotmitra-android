@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Polygon, Rect } from 'react-native-svg';
-import { Check, Lock, X } from 'lucide-react-native';
+import { Check, List, Lock, X } from 'lucide-react-native';
 import { Sheet } from '@/components/ui';
 import { Gradient } from '@/components/Gradient';
 import { useAuth } from '@/auth/AuthContext';
@@ -18,6 +18,8 @@ import { useMapState } from '@/map/MapContext';
 // No dark backdrop, so the map stays visible while layers are switched.
 
 const BLUE = '#0b4aa2';
+/** Picked tile / tick / switch on (design planTiles, refRows, overlayRows: #004aad) */
+const PICK = '#004aad';
 const RED = '#e3262d';
 const MUTED = '#6b7380';
 
@@ -60,7 +62,7 @@ function LineSample({ path, color, dash }: { path: string; color: string; dash?:
 /** 36×20 switch, brand blue when on */
 function Switch({ value }: { value: boolean }) {
   return (
-    <View style={[s.track, { backgroundColor: value ? BLUE : '#d9dde3' }]}>
+    <View style={[s.track, { backgroundColor: value ? PICK : '#d9dde3' }]}>
       <View style={[s.knob, { left: value ? 18 : 2 }]} />
     </View>
   );
@@ -161,7 +163,7 @@ export function MapLayersSheet({ visible, onClose, onShowLegend }: { visible: bo
                 style={({ pressed }) => [s.tile, p.on && s.tileOn, pressed && { opacity: 0.9 }]}>
                 <PlanPreview kind={p.kind} />
                 <View style={s.tileFoot}>
-                  <Text style={[s.tileText, p.on && { color: BLUE }]} numberOfLines={1}>{p.label}</Text>
+                  <Text style={[s.tileText, p.on && { color: PICK }]} numberOfLines={1}>{p.label}</Text>
                   <View style={[s.tick, p.on && s.tickOn]}>{p.on && <Check size={11} color="#fff" strokeWidth={3.4} />}</View>
                 </View>
               </Pressable>
@@ -194,7 +196,8 @@ export function MapLayersSheet({ visible, onClose, onShowLegend }: { visible: bo
               style={[s.row, !pro && { opacity: 0.55 }]}
               accessibilityRole={pro ? 'switch' : 'button'} accessibilityState={pro ? { checked: m.visibility[r.key] } : undefined}>
               <View style={{ width: 28, alignItems: 'center' }}><OverlaySwatch sample={r.sample} /></View>
-              <Text style={s.rowText} numberOfLines={1}>{r.name}</Text>
+              {/* Design: dark when on, grey when off */}
+              <Text style={[s.rowText, { color: pro && m.visibility[r.key] ? '#14181f' : '#4a5260' }]} numberOfLines={1}>{r.name}</Text>
               {pro ? <Switch value={m.visibility[r.key]} /> : <Lock size={14} color={MUTED} strokeWidth={2.4} />}
             </Pressable>
           ))}
@@ -206,6 +209,8 @@ export function MapLayersSheet({ visible, onClose, onShowLegend }: { visible: bo
         </View>
 
         <Pressable onPress={onShowLegend} hitSlop={6} style={s.legend}>
+          {/* List icon before the text (design) */}
+          <List size={15} color={BLUE} strokeWidth={2.2} />
           <Text style={s.legendText}>Show legend</Text>
         </Pressable>
       </ScrollView>
@@ -225,12 +230,12 @@ const s = StyleSheet.create({
   proTag: { fontSize: 9, color: RED, fontFamily: fonts.extrabold, backgroundColor: 'rgba(227,38,45,0.08)', paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4, overflow: 'hidden', marginBottom: 4 },
   tiles: { flexDirection: 'row', gap: 8 },
   tile: { flex: 1, borderRadius: 10, borderWidth: 1.5, borderColor: '#e6e9ee', overflow: 'hidden', backgroundColor: '#fff' },
-  tileOn: { borderColor: BLUE },
+  tileOn: { borderColor: PICK },
   preview: { height: 48, overflow: 'hidden', backgroundColor: '#eef1ea' },
   tileFoot: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 8, paddingVertical: 7 },
   tileText: { flex: 1, fontSize: 12.5, color: '#14181f', fontFamily: fonts.bold },
   tick: { width: 16, height: 16, borderRadius: 8, borderWidth: 1.5, borderColor: '#b8c0cc', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
-  tickOn: { backgroundColor: BLUE, borderColor: BLUE },
+  tickOn: { backgroundColor: PICK, borderColor: PICK },
   opRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 },
   opLabel: { fontSize: 12, color: MUTED, fontFamily: fonts.semibold },
   opTrack: { flex: 1, height: 24, justifyContent: 'center' },
@@ -244,6 +249,6 @@ const s = StyleSheet.create({
   knob: { position: 'absolute', top: 2, width: 16, height: 16, borderRadius: 8, backgroundColor: '#fff', elevation: 1 },
   upgrade: { height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center', marginTop: 6 },
   upgradeText: { fontSize: 13.5, color: '#fff', fontFamily: fonts.bold },
-  legend: { alignSelf: 'center', paddingVertical: 4 },
+  legend: { alignSelf: 'center', flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 4 },
   legendText: { fontSize: 13, color: BLUE, fontFamily: fonts.bold },
 });

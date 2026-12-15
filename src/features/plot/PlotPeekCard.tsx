@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Animated, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
-import { ChevronRight, FileDown, X } from 'lucide-react-native';
+import { ChevronRight, FileDown, Landmark, X } from 'lucide-react-native';
 import { usePresence } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
-import { parcelKey, parcelPlace, type Parcel } from '@/lib/types';
+import { governanceOf } from '@/lib/governance';
+import { parcelKey, type Parcel } from '@/lib/types';
 import { useMapState } from '@/map/MapContext';
 import { fmtArea } from '@/features/tools/MeasureTool';
 import { useZone } from '@/features/insights/ClassicPanels';
@@ -14,7 +15,7 @@ import { reportJob, useReportJob } from './reportJob';
 
 /**
  * Plot card above the nav bar after a plot tap (design "User flow design request1", peek card):
- * "Gut 260" over "Pirangut · Mulshi · Pune · 0.42 ha", a PDF button (the report download that the
+ * "Gut 260" over "Pirangut · Pune · 0.42 ha", a PDF button (the report download that the
  * old "Get report" popup started) and "Insights ›", which opens the app's Land Insights sheet for this
  * plot. Dragging the card up opens it too; ✕ or dragging it down closes it (unselects the plot).
  * The area is measured from the plot's outline on the map.
@@ -25,8 +26,10 @@ export const PEEK_GAP = 18;
 /** An upward drag longer than this opens Land Insights */
 const OPEN_DRAG = 24;
 
-export function PlotPeekCard({ visible, parcel, bottom, onInsights, onClose, onHeight }: {
+export function PlotPeekCard({ visible, parcel, bottom, onInsights, onGoverns, onClose, onHeight }: {
   visible: boolean; parcel: Parcel | null; bottom: number; onInsights: () => void;
+  /** Authority chip: Land Insights with "Who governs this land?" open (design openGovMap) */
+  onGoverns?: () => void;
   /** ✕ or a swipe down: the plot is unselected */
   onClose: () => void; onHeight?: (h: number) => void;
 }) {
@@ -44,6 +47,8 @@ export function PlotPeekCard({ visible, parcel, bottom, onInsights, onClose, onH
   const geometry = useMemo(() => (visible && lng != null && lat != null ? pointGeometry(lng, lat) : null), [visible, lng, lat]);
   const { data: zoneData } = useZone(geometry);
   const zone: string | null = zoneData?.rp?.zone || zoneData?.landuse?.zone || null;
+  // Authority chip ("🏛 Pirangut Gram Panchayat", design): hidden when the plot was not looked up on the map
+  const gov = useMemo(() => (shown ? governanceOf(shown) : null), [shown]);
 
   // Drag up → Land Insights, drag down → close (taps on the buttons still go to the buttons)
   const pan = useMemo(() => PanResponder.create({
@@ -62,7 +67,8 @@ export function PlotPeekCard({ visible, parcel, bottom, onInsights, onClose, onH
   const place = shown.villageEn || shown.village;
   const label = `Gut ${shown.gut}${place ? `, ${place}` : ''}`;
   const area = m.selectedShape?.key === shown && m.selectedShape.areaM2 ? fmtArea(m.selectedShape.areaM2) : null;
-  const sub = [parcelPlace(shown), area].filter(Boolean).join(' · ');
+  // Village · district · area, no taluka (design: "Pirangut · Pune · 0.42 ha")
+  const sub = [place, shown.districtEn || shown.district, area].filter(Boolean).join(' · ');
 
   // Same report as the old "Get report" popup; progress / saved / failed show in ReportStatusCard
   const onPdf = () => {
@@ -85,6 +91,14 @@ export function PlotPeekCard({ visible, parcel, bottom, onInsights, onClose, onH
             {!!zone && <Text style={s.zone} numberOfLines={1}>{zone}</Text>}
           </View>
           {!!sub && <Text style={s.sub} numberOfLines={2}>{sub}</Text>}
+          {!!gov && (
+            <Pressable onPress={onGoverns ?? onInsights} hitSlop={4} accessibilityRole="button"
+              accessibilityLabel={`Who governs this land? ${gov.name}`}
+              style={({ pressed }) => [s.gov, { backgroundColor: gov.bg }, pressed && { opacity: 0.75 }]}>
+              <Landmark size={11} color={gov.c} strokeWidth={2.4} />
+              <Text style={[s.govText, { color: gov.c }]} numberOfLines={1}>{gov.name}</Text>
+            </Pressable>
+          )}
         </View>
         <Pressable onPress={onPdf} disabled={busy && !loading} accessibilityLabel="Download report (PDF)" hitSlop={4}
           style={({ pressed }) => [s.pdf, pressed && { backgroundColor: '#f1f6fd' }, busy && !loading && { opacity: 0.5 }]}>
@@ -131,6 +145,11 @@ const s = StyleSheet.create({
   texts: { flex: 1, gap: 2 },
   title: { flexShrink: 0, fontSize: 16, fontFamily: fonts.bold, color: '#14181f' },
   sub: { fontSize: 12, fontFamily: fonts.regular, color: '#6b7380' },
+  gov: {
+    alignSelf: 'flex-start', maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 4,
+    marginTop: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999,
+  },
+  govText: { flexShrink: 1, fontSize: 11, fontFamily: fonts.bold },
   pdf: {
     width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center',
     borderWidth: 1.5, borderColor: '#cfdcf0', backgroundColor: '#fff',

@@ -44,13 +44,21 @@ export function PaymentModal({ visible, initialPlan = 'pro', onClose, onPaid }: 
   // Logout: the waiting payment belonged to that login, so the next user doesn't see its "Try again".
   // The saved proof stays on the phone: sending it later still starts the plan for the user who paid.
   const loggedIn = useRef(isLoggedIn);
-  useEffect(() => {
-    loggedIn.current = isLoggedIn;
-    if (!isLoggedIn) { setUnconfirmed(null); setError(null); }
-  }, [isLoggedIn]);
+  useEffect(() => { loggedIn.current = isLoggedIn; }, [isLoggedIn]);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (visible) { setSelected(pickOf(cycle)); setError(unconfirmed ? UNCONFIRMED_MSG : null); setSuccess(false); setBought(null); setLoading(false); } }, [visible]);
+  // State reset when `isLoggedIn` / `visible` change is done while rendering (React's "adjust state
+  // when a prop changes" pattern), not in effects; same order as before: logout first, then open.
+  const [prevLoggedIn, setPrevLoggedIn] = useState(isLoggedIn);
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (isLoggedIn !== prevLoggedIn) {
+    setPrevLoggedIn(isLoggedIn);
+    if (!isLoggedIn) { setUnconfirmed(null); setError(null); }
+  }
+  // Opened: fresh screen (a waiting payment keeps its "Try again" message)
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) { setSelected(pickOf(cycle)); setError(unconfirmed ? UNCONFIRMED_MSG : null); setSuccess(false); setBought(null); setLoading(false); }
+  }
 
   // Shown in this order: Pro, Basic, Free
   const ORDER = { Pro: 0, Basic: 1, Free: 2 } as const;

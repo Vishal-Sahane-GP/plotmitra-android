@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { downloadAndShare, errorCode, fetchFileBytes } from '@/lib/planRequest';
 
 export const PDF_GENERATE_API = 'https://plotmitra.geopulsea.com/api/api/pdf/generate';
@@ -32,19 +32,21 @@ export const fetchPlotFile = (plot: PlotRef, kind: FileKind, signal?: AbortSigna
 /** error: null | REQUIRES_PLAN | FREE_TRIAL_EXPIRED | DOWNLOAD_FAILED */
 export function usePlotDownload(plot: PlotRef | null, kind: FileKind) {
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => { setError(null); }, [plot?.gut, plot?.village]);
+  // The error remembers which plot it belongs to, so picking another plot hides it (no reset effect)
+  const plotKey = `${plot?.gut}|${plot?.village}`;
+  const [failure, setFailure] = useState<{ key: string; code: string } | null>(null);
+  const error = failure?.key === plotKey ? failure.code : null;
 
   const download = async () => {
     if (loading || !plot) return false;
-    setError(null);
+    setFailure(null);
     setLoading(true);
     try {
       await downloadPlotFile(plot, kind);
       return true;
     } catch (e) {
       const code = errorCode(e);
-      setError(code === 'REQUIRES_PLAN' || code === 'FREE_TRIAL_EXPIRED' ? code : 'DOWNLOAD_FAILED');
+      setFailure({ key: plotKey, code: code === 'REQUIRES_PLAN' || code === 'FREE_TRIAL_EXPIRED' ? code : 'DOWNLOAD_FAILED' });
       return false;
     } finally {
       setLoading(false);

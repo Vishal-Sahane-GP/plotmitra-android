@@ -9,6 +9,7 @@ import {
   fetchOwners, fetchRates, fetchRisks, fetchZone, financialYears, ownersKey, ratesKey, risksKey, zoneKey,
   type Geometry, type ParcelInfo,
 } from './requests';
+import { isWaterBody, WATER_BODY_TEXT } from './PlotPanels';
 
 // The Land Insights accordions as they look in the Play Store app (plotmitrafront `version1`:
 // KMLComponents/Ownerinfopanel.jsx, ReadyReckonerRatePanel.jsx + YearPill.jsx, AffectedLayerPanel.jsx).
@@ -257,7 +258,12 @@ export function ClassicRisks({ geometry, onUpgrade }: { geometry: Geometry | nul
               </View>
               <ChevronDown size={12} color="#9ca3af" style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }} />
             </Pressable>
-            {open && (
+            {open && isWaterBody(r.layer) && (
+              <View style={{ paddingHorizontal: 8, paddingVertical: 6 }}>
+                <View style={s.feature}><Text style={[s.featureText, s.featureValue]}>{WATER_BODY_TEXT}</Text></View>
+              </View>
+            )}
+            {open && !isWaterBody(r.layer) && (
               <View style={{ paddingHorizontal: 8, paddingVertical: 6, gap: 4 }}>
                 {(r.features ?? []).map((f: Record<string, unknown>, j: number) => {
                   // Non-empty values; keys that differ only in case are shown once
