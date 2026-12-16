@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/auth/AuthContext';
 import { useToast } from '@/components/ui';
-import { BRAND_BLUE, BRAND_RED, TEXT_DARK } from '@/lib/config';
+import { BRAND_RED, TEXT_DARK } from '@/lib/config';
 import { fonts } from '@/lib/fonts';
 import { takeLoggedOutNote } from '@/lib/events';
 import { useSplashLeft } from '@/lib/splashState';
@@ -12,9 +12,12 @@ import { useSplashLeft } from '@/lib/splashState';
 // Pin layers fill their box; without explicit size Android draws them at their pixel size
 const MARK = { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' } as const;
 
+// Design blue for this screen (#004aad)
+const BLUE = '#004aad';
+
 const POINTS: [string, string][] = [
-  ['DP & Regional Plan overlays on satellite', BRAND_BLUE],
-  ['7/12 owner details in one tap', BRAND_BLUE],
+  ['DP & Regional Plan overlays on satellite', BLUE],
+  ['7/12 owner details in one tap', BLUE],
   ['Client-ready PDF reports', BRAND_RED],
   ['Export and share with others', BRAND_RED],
 ];
@@ -48,6 +51,8 @@ function useFadeIn() {
   }));
 }
 
+export { ErrorScreen as ErrorBoundary } from '@/components/ErrorScreen';
+
 export default function Welcome() {
   const insets = useSafeAreaInsets();
   const { dismissWelcome } = useAuth();
@@ -66,7 +71,7 @@ export default function Welcome() {
   };
 
   return (
-    <View style={[styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom + 24 }]}>
+    <View style={[styles.root, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]}>
       <View style={styles.body}>
         <Animated.View style={[styles.mark, fade[0]]} accessibilityLabel="PlotMitra logo">
           <Image source={require('../../assets/images/sky-mark-red.png')} style={MARK} resizeMode="contain" />
@@ -74,7 +79,7 @@ export default function Welcome() {
         </Animated.View>
 
         <Animated.Text style={[styles.title, fade[1]]}>
-          <Text style={{ color: BRAND_BLUE }}>Every plot,</Text>{'\n'}
+          <Text style={{ color: BLUE }}>Every plot,</Text>{'\n'}
           <Text style={{ color: BRAND_RED }}>decoded.</Text>
         </Animated.Text>
         <Animated.Text style={[styles.subtitle, fade[2]]}>
@@ -107,11 +112,11 @@ const styles = StyleSheet.create({
   mark: { width: 40, height: 64 },
   title: { marginTop: 28, fontSize: 32, lineHeight: 37, fontFamily: fonts.extrabold, color: TEXT_DARK, maxWidth: 320 },
   // Design: 15 / 22, #3a4866
-  subtitle: { marginTop: 12, fontSize: 15, lineHeight: 22, fontFamily: fonts.regular, color: '#3a4866', maxWidth: 320 },
-  points: { marginTop: 24, gap: 12, maxWidth: 320 },
+  subtitle: { marginTop: 12, fontSize: 15, lineHeight: 22, fontFamily: fonts.regular, color: '#3a4866' },
+  points: { marginTop: 24, gap: 12 },
   point: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   dot: { width: 8, height: 8, borderRadius: 4 },
   pointText: { fontSize: 14, fontFamily: fonts.semibold, color: TEXT_DARK },
-  button: { height: 52, borderRadius: 12, backgroundColor: BRAND_BLUE, alignItems: 'center', justifyContent: 'center' },
+  button: { height: 52, borderRadius: 12, backgroundColor: BLUE, alignItems: 'center', justifyContent: 'center' },
   buttonText: { color: '#fff', fontSize: 16, fontFamily: fonts.bold },
 });

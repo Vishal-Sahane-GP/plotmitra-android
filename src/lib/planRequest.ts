@@ -37,8 +37,31 @@ export async function planFetch(url: string, init: RequestInit = {}): Promise<Re
   return res;
 }
 
+/** Land Insights data: a stalled connection ends as an error ("Could not load…") instead of loading forever */
+const DATA_TIMEOUT_MS = 30_000;
+/** Generated files (PDF / DP map / KML) can take a while on the server */
+const FILE_TIMEOUT_MS = 180_000;
+
+/**
+ * Runs `run` with a signal that aborts after `ms`, or when the caller's own `outer` signal aborts (Cancel).
+ * Covers the whole request, the answer's body included.
+ */
+async function withTimeout<T>(outer: AbortSignal | null | undefined, ms: number, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  const onAbort = () => ctrl.abort();
+  if (outer?.aborted) ctrl.abort();
+  else outer?.addEventListener('abort', onAbort);
+  try {
+    return await run(ctrl.signal);
+  } finally {
+    clearTimeout(timer);
+    outer?.removeEventListener('abort', onAbort);
+  }
+}
+
 export async function planJson<T = any>(url: string, init: RequestInit = {}): Promise<T> {
-  return (await planFetch(url, init)).json();
+  return withTimeout(init.signal, DATA_TIMEOUT_MS, async (signal) => (await planFetch(url, { ...init, signal })).json());
 }
 
 export const errorCode = (e: unknown): PlanErrorCode =>
@@ -60,8 +83,7 @@ const safeName = (name: string) => name.replace(/[\\/:*?"<>|\s]+/g, '_');
  * (Save to Files / Drive / WhatsApp…). Throws a PlanErrorCode on failure.
  */
 export async function downloadAndShare(url: string, body: unknown, filename: string) {
-  const res = await planFetch(url, { method: 'POST', body: JSON.stringify(body) });
-  const bytes = new Uint8Array(await res.arrayBuffer());
+  const bytes = await fetchFileBytes(url, body);
   return saveAndShare(bytes, filename);
 }
 
@@ -82,8 +104,10 @@ export async function saveAndShare(content: Uint8Array | string, filename: strin
 
 /** POSTs `body` and returns the response bytes; `signal` cancels the request. Throws a PlanErrorCode. */
 export async function fetchFileBytes(url: string, body: unknown, signal?: AbortSignal) {
-  const res = await planFetch(url, { method: 'POST', body: JSON.stringify(body), signal });
-  return new Uint8Array(await res.arrayBuffer());
+  return withTimeout(signal, FILE_TIMEOUT_MS, async (s) => {
+    const res = await planFetch(url, { method: 'POST', body: JSON.stringify(body), signal: s });
+    return new Uint8Array(await res.arrayBuffer());
+  });
 }
 
 /** Writes the file into the app's cache folder (used for Share, and for Open when no folder was picked) */

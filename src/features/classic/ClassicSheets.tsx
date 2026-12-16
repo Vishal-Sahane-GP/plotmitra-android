@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { ChevronDown, ChevronLeft, ChevronRight, X } from 'lucide-react-native';
 import { Handle, Sheet } from '@/components/ui';
+import { SkGroup, SkLine, Skel } from '@/components/Skeleton';
 import { useAuth } from '@/auth/AuthContext';
 import { API_ROOT } from '@/lib/config';
 import { api } from '@/lib/api';
@@ -15,17 +16,20 @@ import { LoginGate } from '@/features/insights/LandInsightsSheet';
 // The bottom sheets of the Play Store app (plotmitrafront `version1`, MobileInterface.jsx):
 // "My Profile" (☰ in the search bar) and "My Bookmarks" (bookmark button).
 
-const BLUE = '#0b4aa2';
+const BLUE = '#004aad';
 
 /** Shared shell: dimmed backdrop, white sheet up to 82% high, grey handle, white title bar with a divider (PlotMitra Prototype v2) */
 function ClassicSheet({ visible, title, onClose, children }: { visible: boolean; title: string; onClose: () => void; children: ReactNode }) {
   const insets = useSafeAreaInsets();
   return (
-    <Sheet visible={visible} onClose={onClose} bottom={0} maxHeight="82%" zIndex={60} elevation={26} style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#f3f4f6', backgroundColor: '#fff' }}>
+    <Sheet visible={visible} onClose={onClose} swipe bottom={0} maxHeight="82%" zIndex={60} elevation={26} style={{ borderTopLeftRadius: 20, borderTopRightRadius: 20, backgroundColor: '#fff' }}>
       <Handle />
       <View style={s.header}>
         <Text style={s.title}>{title}</Text>
-        <Pressable onPress={onClose} hitSlop={8} style={s.close} accessibilityLabel="Close"><X size={20} color="#4a5260" strokeWidth={2} /></Pressable>
+        <Pressable onPress={onClose} hitSlop={8} accessibilityLabel="Close"
+          style={({ pressed }) => [s.close, pressed && { backgroundColor: '#e6e9ee' }]}>
+          <X size={14} color="#4a5260" strokeWidth={2.4} />
+        </Pressable>
       </View>
       <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 8 }} keyboardShouldPersistTaps="handled">
         {children}
@@ -160,6 +164,15 @@ export function MyPropertiesSection({ visible }: { visible: boolean }) {
 export function ClassicBookmarksSheet({ visible, onClose, onSelect }: { visible: boolean; onClose: () => void; onSelect: (b: Bookmark) => void }) {
   const { isLoggedIn } = useAuth();
   const [list, setList] = useState<Bookmark[]>([]);
+  // Bookmarks being removed: their bin turns into a spinner and the row dims until the server answers
+  const [removing, setRemoving] = useState<ReadonlySet<number>>(() => new Set());
+  const remove = async (id: number) => {
+    if (removing.has(id)) return;
+    setRemoving((r) => new Set(r).add(id));
+    try { setList([...(await removeBookmark(id))]); } finally {
+      setRemoving((r) => { const n = new Set(r); n.delete(id); return n; });
+    }
+  };
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
 
@@ -188,23 +201,18 @@ export function ClassicBookmarksSheet({ visible, onClose, onSelect }: { visible:
       items={['Save parcels for quick access', 'Fly back to saved locations', 'Access bookmarks anytime']}
       onLogin={() => { onClose(); events.openLogin.emit(); }} />;
   } else if (loading) {
-    body = (
-      <View style={{ alignItems: 'center', gap: 12, paddingVertical: 48 }}>
-        <ActivityIndicator size="large" color={BLUE} />
-        <Text style={s.muted}>Loading bookmarks...</Text>
-      </View>
-    );
+    body = <BookmarksSkel />;
   } else if (list.length === 0) {
     body = (
       <View style={{ alignItems: 'center', gap: 12, paddingVertical: 40, paddingHorizontal: 16 }}>
         <View style={s.emptyIcon}>
           <Svg width={28} height={28} viewBox="0 0 24 24" fill="none">
-            <Path stroke="#9db8df" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" />
+            <Path stroke="#a9c3e8" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" />
           </Svg>
         </View>
         <View style={{ alignItems: 'center' }}>
           <Text style={s.emptyTitle}>No bookmarks yet</Text>
-          <Text style={[s.muted, { marginTop: 4, textAlign: 'center' }]}>Click a parcel and tap &quot;Save Plot&quot; to add one</Text>
+          <Text style={[s.bmMuted, { marginTop: 4, textAlign: 'center' }]}>Click a parcel and tap &quot;Save Plot&quot; to add one</Text>
         </View>
       </View>
     );
@@ -215,9 +223,9 @@ export function ClassicBookmarksSheet({ visible, onClose, onSelect }: { visible:
           <Text style={s.count}>{list.length} {list.length === 1 ? 'bookmark' : 'bookmarks'}</Text>
           <View style={s.searchBox}>
             <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
-              <Path stroke="#9ca3af" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M11 18a7 7 0 100-14 7 7 0 000 14z" />
+              <Path stroke="#9aa1ab" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M11 18a7 7 0 100-14 7 7 0 000 14z" />
             </Svg>
-            <TextInput value={query} onChangeText={setQuery} placeholder="Search bookmarks..." placeholderTextColor="#9ca3af"
+            <TextInput value={query} onChangeText={setQuery} placeholder="Search bookmarks..." placeholderTextColor="#9aa1ab"
               style={s.searchInput} autoCorrect={false} />
           </View>
         </View>
@@ -226,7 +234,8 @@ export function ClassicBookmarksSheet({ visible, onClose, onSelect }: { visible:
             <Text style={[s.muted, { textAlign: 'center', paddingVertical: 24 }]}>No bookmarks match &quot;{query}&quot;</Text>
           ) : filtered.map((b) => (
             <Pressable key={b.id} onPress={() => { onSelect(b); onClose(); }}
-              style={({ pressed }) => [s.bm, pressed && { borderColor: '#cfdcf0', backgroundColor: '#f8fbff' }]}>
+              disabled={removing.has(b.id)}
+              style={({ pressed }) => [s.bm, pressed && { borderColor: '#cfdcf0', backgroundColor: '#f8fbff' }, removing.has(b.id) && { opacity: 0.5 }]}>
               <View style={s.bmIcon}>
                 <Svg width={16} height={16} viewBox="0 0 24 24"><Path fill={BLUE} d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" /></Svg>
               </View>
@@ -234,16 +243,19 @@ export function ClassicBookmarksSheet({ visible, onClose, onSelect }: { visible:
                 <Text style={s.bmLabel} numberOfLines={1}>{b.label}</Text>
                 {/* Design: village, district ("Pirangut, Pune"), English names when saved with them */}
                 {!!(b.village_en || b.village || b.district_en || b.district) && (
-                  <Text style={s.small} numberOfLines={1}>
+                  <Text style={s.bmSub} numberOfLines={1}>
                     {[b.village_en || b.village, b.district_en || b.district].filter(Boolean).join(', ')}
                   </Text>
                 )}
               </View>
               {/* No rename (design: the bin only; user's choice, 2026-12-15) */}
-              <Pressable onPress={async () => setList([...(await removeBookmark(b.id))])} hitSlop={6} style={[s.iconBtn, { opacity: 0.6 }]}>
+              <Pressable onPress={() => remove(b.id)} disabled={removing.has(b.id)} hitSlop={6} style={[s.iconBtn, { opacity: 0.6 }]}
+                accessibilityLabel={removing.has(b.id) ? 'Removing bookmark' : 'Remove bookmark'}>
+                {removing.has(b.id) ? <ActivityIndicator size="small" color="#e3262d" /> : (
                 <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
-                  <Path stroke="#f87171" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                  <Path stroke="#e3262d" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                 </Svg>
+                )}
               </Pressable>
             </Pressable>
           ))}
@@ -255,13 +267,38 @@ export function ClassicBookmarksSheet({ visible, onClose, onSelect }: { visible:
   return <ClassicSheet visible={visible} title="My Bookmarks" onClose={onClose}>{body}</ClassicSheet>;
 }
 
+/** The bookmarks list while it loads: the count, the search box and 4 bookmark rows, each sized like the real one */
+function BookmarksSkel() {
+  const rows: [string, string, number][] = [['58%', '40%', 0], ['46%', '34%', 0.1], ['64%', '42%', 0.2], ['40%', '30%', 0.3]];
+  return (
+    <SkGroup style={{ padding: 8 }}>
+      <View style={{ paddingHorizontal: 4, paddingBottom: 8 }}>
+        <SkLine h={16} style={{ marginBottom: 8 }}><Skel w={84} h={9} r={4} d={0.1} /></SkLine>
+        <Skel h={40} r={8} d={0.2} />
+      </View>
+      <View style={{ gap: 8 }}>
+        {rows.map(([a, b, d], i) => (
+          <View key={i} style={s.bm}>
+            <Skel w={32} h={32} r={8} d={d} />
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <SkLine h={19}><Skel w={a} h={10} r={5} d={d + 0.1} /></SkLine>
+              <SkLine h={14}><Skel w={b} h={7} r={4} d={d + 0.2} /></SkLine>
+            </View>
+            <View style={s.iconBtn}><Skel w={16} h={16} r={4} d={d + 0.3} /></View>
+          </View>
+        ))}
+      </View>
+    </SkGroup>
+  );
+}
+
 const s = StyleSheet.create({
   header: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 18, paddingTop: 6, paddingBottom: 14,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 8,
     borderBottomWidth: 1, borderBottomColor: '#eef0f3',
   },
-  title: { color: '#14181f', fontSize: 17, fontFamily: fonts.bold },
-  close: { borderRadius: 999 },
+  title: { color: '#14181f', fontSize: 17, fontFamily: fonts.extrabold },
+  close: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#f1f3f6', alignItems: 'center', justifyContent: 'center' },
 
 
   labelRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 4 },
@@ -282,13 +319,15 @@ const s = StyleSheet.create({
   pager: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingTop: 4 },
   pageBtn: { fontSize: 12, fontFamily: fonts.semibold, color: '#6b7280' },
 
-  count: { fontSize: 12, fontFamily: fonts.bold, color: '#6b7280', marginBottom: 8 },
-  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: '#e5e7eb', backgroundColor: '#fff' },
+  count: { fontSize: 12, fontFamily: fonts.bold, color: '#6b7380', marginBottom: 8 },
+  searchBox: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#fff' },
   searchInput: { flex: 1, height: 38, fontSize: 14, color: '#111827', fontFamily: fonts.regular, paddingVertical: 0 },
-  emptyIcon: { width: 56, height: 56, borderRadius: 16, backgroundColor: '#f1f6fd', alignItems: 'center', justifyContent: 'center' },
+  emptyIcon: { width: 56, height: 56, borderRadius: 16, backgroundColor: '#eef3fb', alignItems: 'center', justifyContent: 'center' },
   emptyTitle: { fontSize: 14, fontFamily: fonts.semibold, color: '#14181f' },
-  bm: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#f3f4f6', backgroundColor: '#fff' },
-  bmIcon: { width: 32, height: 32, borderRadius: 8, backgroundColor: '#f1f6fd', alignItems: 'center', justifyContent: 'center' },
-  bmLabel: { fontSize: 14, fontFamily: fonts.semibold, color: '#1f2937' },
+  bm: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#f1f3f6', backgroundColor: '#fff' },
+  bmIcon: { width: 32, height: 32, borderRadius: 8, backgroundColor: '#eef3fb', alignItems: 'center', justifyContent: 'center' },
+  bmLabel: { fontSize: 14, fontFamily: fonts.semibold, color: '#14181f' },
+  bmSub: { fontSize: 10, color: '#9aa1ab', fontFamily: fonts.regular },
+  bmMuted: { fontSize: 12, color: '#9aa1ab', fontFamily: fonts.regular },
   iconBtn: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
 });

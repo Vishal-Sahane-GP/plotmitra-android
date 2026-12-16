@@ -23,30 +23,19 @@ export type Plan = {
   features: string[];
 };
 
-const FREE_FEATURES = [
-  'Basic map view',
-  'Google map overlay Development plan',
-  'Google map overlay Plot boundaries',
-  'Basemap switching',
+// PlotMitra Prototype v2 (design1): what each plan adds over the one below it
+export const FREE_FEATURES = ['Map and satellite view', 'Layer views (DP, regional plan, contours)', 'Plot boundaries on map'];
+export const BASIC_EXTRA = ['Ready Reckoner rates', 'Owner details', 'Historical satellite images', 'Slope and elevation', 'Distance and area tools', 'DP map included'];
+export const PRO_EXTRA = [
+  'What can I build here? (coming soon)', 'Restrictions check and map layers', 'Advantages check (TOD, road frontage)', 'Nearby sanctioned layouts',
+  'Property reports', 'KML and DP PDF downloads', 'NOC trigger layers', 'Infrastructure layers', 'Priority support',
 ];
-export const BASIC_PLAN_FEATURES = [
-  ...FREE_FEATURES,
-  'Land owner details',
-  'Elevation profile/Slope tool',
-  'Last 10 yrs historical images',
-];
-const PRO_FEATURES = [
-  ...BASIC_PLAN_FEATURES,
-  'Download property reports',
-  'Restriction layers',
-  'NOC trigger layers',
-  'InfraStructure layers',
-  'Priority support',
-];
+export const BASIC_PLAN_FEATURES = [...FREE_FEATURES, ...BASIC_EXTRA];
+const PRO_FEATURES = [...BASIC_PLAN_FEATURES, ...PRO_EXTRA];
 
 const FREE: Plan = {
   id: 'free', plan_id: 1, name: 'Free', price: 0, priceLabel: '₹0', period: 'forever',
-  emoji: '🌱', color: '#6b7280', bgColor: '#f9fafb', disabled: true, features: FREE_FEATURES,
+  emoji: '🌱', color: '#6b7380', bgColor: '#f5f6f8', disabled: true, features: FREE_FEATURES,
 };
 
 export const PLANS: { monthly: Plan[]; yearly: Plan[] } = {
@@ -54,25 +43,25 @@ export const PLANS: { monthly: Plan[]; yearly: Plan[] } = {
     FREE,
     {
       id: 'basic-monthly', plan_id: 2, name: 'Basic', price: 352.82, priceLabel: '₹299', priceLabel1: '(excl GST)',
-      period: '30 days', emoji: '⚡', color: '#0b4aa2', bgColor: 'rgba(11,74,162,0.04)', gradient: ['#a855f7', '#ec4899'], recommended: true,
+      period: '30 days', emoji: '⚡', color: '#004aad', bgColor: 'rgba(0,74,173,0.05)', gradient: ['#a855f7', '#ec4899'],
       purpose: 'Basic Monthly Subscription', remark: 'Basic monthly purchase', features: BASIC_PLAN_FEATURES,
     },
     {
       id: 'pro-monthly', plan_id: 3, name: 'Pro', price: 942.82, priceLabel: '₹799', priceLabel1: '(excl GST)',
-      period: '30 days', emoji: '👑', color: '#e3262d', bgColor: 'rgba(227,38,45,0.04)', gradient: ['#f59e0b', '#ef4444'], isPro: true,
+      period: '30 days', emoji: '👑', color: '#e3262d', bgColor: 'rgba(227,38,45,0.04)', gradient: ['#f59e0b', '#ef4444'], isPro: true, recommended: true,
       purpose: 'Pro Monthly Subscription', remark: 'Pro monthly purchase', features: PRO_FEATURES,
     },
   ],
   yearly: [
     FREE,
     {
-      id: 'basic-yearly', plan_id: 4, name: 'Basic', price: 3528.2, priceLabel: '₹2990', priceLabel1: '(excl GST)',
-      period: '365 days', emoji: '⚡', color: '#0b4aa2', bgColor: 'rgba(11,74,162,0.04)', gradient: ['#7c3aed', '#db2777'], recommended: true,
+      id: 'basic-yearly', plan_id: 4, name: 'Basic', price: 3528.2, priceLabel: '₹2,990', priceLabel1: '(excl GST)',
+      period: '365 days', emoji: '⚡', color: '#004aad', bgColor: 'rgba(0,74,173,0.05)', gradient: ['#7c3aed', '#db2777'],
       purpose: 'Basic Yearly Subscription', remark: 'Basic yearly purchase', features: BASIC_PLAN_FEATURES,
     },
     {
-      id: 'pro-yearly', plan_id: 5, name: 'Pro', price: 9428.2, priceLabel: '₹7990', priceLabel1: '(excl GST)',
-      period: '365 days', emoji: '👑', color: '#e3262d', bgColor: 'rgba(227,38,45,0.04)', gradient: ['#d97706', '#dc2626'], isPro: true,
+      id: 'pro-yearly', plan_id: 5, name: 'Pro', price: 9428.2, priceLabel: '₹7,990', priceLabel1: '(excl GST)',
+      period: '365 days', emoji: '👑', color: '#e3262d', bgColor: 'rgba(227,38,45,0.04)', gradient: ['#d97706', '#dc2626'], isPro: true, recommended: true,
       purpose: 'Pro Yearly Subscription', remark: 'Pro yearly purchase', features: PRO_FEATURES,
     },
   ],

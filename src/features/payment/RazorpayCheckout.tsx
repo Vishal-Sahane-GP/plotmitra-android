@@ -1,5 +1,7 @@
 import { useRef } from 'react';
-import { ActivityIndicator, Linking, Modal, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Linking, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { fonts } from '@/lib/fonts';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 
 export type RazorpayOptions = {
@@ -43,13 +45,16 @@ const html = (o: RazorpayOptions) => `<!doctype html><html><head>
  * Razorpay Standard Checkout inside a WebView. UPI app links (upi://, intent://, tez://…) are
  * handed to Android so PhonePe / GPay / Paytm open directly.
  */
-export function RazorpayCheckout({ options, onResult }: {
+export function RazorpayCheckout({ options, onResult, summary }: {
   options: RazorpayOptions | null;
+  /** Blue bar on top (design): "PlotMitra", the plan and its price */
+  summary?: { title: string; amount: string };
   onResult: (r: { ok: true; data: RazorpaySuccess } | { ok: false; cancelled: boolean; error?: string }) => void;
 }) {
   // The checkout that already reported its result: each payment gets a new `options` object,
   // so a new checkout starts unfinished without resetting anything during render
   const finishedFor = useRef<RazorpayOptions | null>(null);
+  const insets = useSafeAreaInsets();
   if (!options) return null;
 
   const finish: typeof onResult = (r) => {
@@ -68,8 +73,16 @@ export function RazorpayCheckout({ options, onResult }: {
   };
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={() => finish({ ok: false, cancelled: true })}>
-      <View style={s.wrap}>
+    <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={() => finish({ ok: false, cancelled: true })}>
+      <View style={[s.wrap, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+        {/* Design checkout page: blue bar with the plan and price, Razorpay under it, "Cancel payment" at the bottom */}
+        <View style={s.bar}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text style={s.barName}>PlotMitra</Text>
+            <Text style={s.barDesc} numberOfLines={1}>{summary?.title ?? options.description}</Text>
+          </View>
+          {!!summary?.amount && <Text style={s.barAmt}>{summary.amount}</Text>}
+        </View>
         <WebView
           source={{ html: html(options), baseUrl: 'https://plotmitra.geopulsea.com' }}
           onMessage={onMessage}
@@ -79,7 +92,7 @@ export function RazorpayCheckout({ options, onResult }: {
           originWhitelist={['*']}
           style={s.web}
           startInLoadingState
-          renderLoading={() => <View style={s.loading}><ActivityIndicator size="large" color="#fff" /></View>}
+          renderLoading={() => <View style={s.loading}><ActivityIndicator size="large" color="#004aad" /></View>}
           onShouldStartLoadWithRequest={(req) => {
             const url = req.url;
             if (/^(https?|about|data|blob):/i.test(url)) return true;
@@ -88,13 +101,26 @@ export function RazorpayCheckout({ options, onResult }: {
           }}
           onError={() => finish({ ok: false, cancelled: false, error: 'Could not load payment gateway. Check your internet and try again.' })}
         />
+        <View style={s.foot}>
+          <Pressable onPress={() => finish({ ok: false, cancelled: true })}
+            style={({ pressed }) => [s.cancel, pressed && { backgroundColor: '#f1f6fd' }]}>
+            <Text style={s.cancelText}>Cancel payment</Text>
+          </Pressable>
+        </View>
       </View>
     </Modal>
   );
 }
 
 const s = StyleSheet.create({
-  wrap: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
-  web: { flex: 1, backgroundColor: 'transparent' },
+  wrap: { flex: 1, backgroundColor: '#fff' },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 14, paddingHorizontal: 16, backgroundColor: '#004aad' },
+  barName: { fontSize: 15, fontFamily: fonts.bold, color: '#fff' },
+  barDesc: { fontSize: 12, fontFamily: fonts.regular, color: '#fff', opacity: 0.85 },
+  barAmt: { fontSize: 18, fontFamily: fonts.extrabold, color: '#fff' },
+  web: { flex: 1, backgroundColor: '#fff' },
+  foot: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 20 },
+  cancel: { height: 48, borderRadius: 12, borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  cancelText: { fontSize: 14, fontFamily: fonts.bold, color: '#004aad' },
   loading: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
 });

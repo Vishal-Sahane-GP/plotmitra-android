@@ -26,7 +26,8 @@ export function CompareSlider({ top, bottom, showUserLocation, hideHint }: {
   // DP or RP on: something to compare. Plot zoom: those layers are drawn (minzoom 15). Below it the split
   // hides and comes back on zooming in (design); it only switches off when DP and RP are both off.
   const hasLayers = m.dpVisible || m.visibility.rp;
-  const shown = open && m.atPlotZoom && hasLayers;
+  // From zoom 14, like its Compare button (design cmpOn)
+  const shown = open && m.atDpZoom && hasLayers;
   const { height: windowH } = useWindowDimensions();
   // Height of the map area (the copy is full map size, so it lines up with the main map)
   const [areaH, setAreaH] = useState(windowH);

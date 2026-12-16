@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Animated, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
-import { ChevronRight, FileDown, Landmark, X } from 'lucide-react-native';
+import Svg, { Path } from 'react-native-svg';
+import { ChevronRight, FileDown, X } from 'lucide-react-native';
 import { usePresence } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
 import { governanceOf } from '@/lib/governance';
@@ -21,8 +22,8 @@ import { reportJob, useReportJob } from './reportJob';
  * The area is measured from the plot's outline on the map.
  */
 
-/** Gap between the card and the top of the nav bar (room for the Premium circle) */
-export const PEEK_GAP = 18;
+/** Gap between the card and the top of the nav bar (design1: 86 from the bottom over a 58 nav bar) */
+export const PEEK_GAP = 28;
 /** An upward drag longer than this opens Land Insights */
 const OPEN_DRAG = 24;
 
@@ -95,68 +96,72 @@ export function PlotPeekCard({ visible, parcel, bottom, onInsights, onGoverns, o
             <Pressable onPress={onGoverns ?? onInsights} hitSlop={4} accessibilityRole="button"
               accessibilityLabel={`Who governs this land? ${gov.name}`}
               style={({ pressed }) => [s.gov, { backgroundColor: gov.bg }, pressed && { opacity: 0.75 }]}>
-              <Landmark size={11} color={gov.c} strokeWidth={2.4} />
-              <Text style={[s.govText, { color: gov.c }]} numberOfLines={1}>{gov.name}</Text>
+              <Svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke={gov.c} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                <Path d="M3 21h18M5 21V10M19 21V10M9.5 21V10M14.5 21V10M2 10l10-6 10 6z" />
+              </Svg>
+              {/* Design: "{name} · {type}", e.g. "Pirangut Gram Panchayat · Rural area" */}
+              <Text style={[s.govText, { color: gov.c }]} numberOfLines={1}>{gov.name} · {gov.type}</Text>
             </Pressable>
           )}
         </View>
         <Pressable onPress={onPdf} disabled={busy && !loading} accessibilityLabel="Download report (PDF)" hitSlop={4}
-          style={({ pressed }) => [s.pdf, pressed && { backgroundColor: '#f1f6fd' }, busy && !loading && { opacity: 0.5 }]}>
-          {loading ? <ActivityIndicator size="small" color={BLUE} /> : <FileDown size={18} color={BLUE} strokeWidth={2.2} />}
+          style={({ pressed }) => [s.pdf, pressed && { backgroundColor: '#eef3fb' }, busy && !loading && { opacity: 0.5 }]}>
+          {loading ? <ActivityIndicator size="small" color={BLUE} /> : <FileDown size={18} color={BLUE} strokeWidth={2} />}
         </Pressable>
         <Pressable onPress={onInsights} accessibilityLabel="Insights"
-          style={({ pressed }) => [s.insights, pressed && { opacity: 0.85 }]}>
+          style={({ pressed }) => [s.insights, pressed && { backgroundColor: '#003d91' }]}>
           <Text style={s.insightsText}>Insights</Text>
-          <ChevronRight size={16} color="#fff" strokeWidth={2.6} />
+          <ChevronRight size={16} color="#fff" strokeWidth={2.4} />
         </Pressable>
       </View>
       </View>
       {/* ✕ on the card's top-right corner (design); inside the wrapper so Android still takes the tap */}
-      <Pressable onPress={onClose} hitSlop={8} accessibilityLabel="Close" style={({ pressed }) => [s.close, pressed && { backgroundColor: '#dfe2e7' }]}>
-        <X size={13} color="#374151" strokeWidth={2.6} />
+      <Pressable onPress={onClose} hitSlop={8} accessibilityLabel="Close" style={({ pressed }) => [s.close, pressed && { backgroundColor: '#e6e9ee' }]}>
+        <X size={12} color="#4a5260" strokeWidth={2.4} />
       </Pressable>
     </Animated.View>
   );
 }
 
-const BLUE = '#0b4aa2';
+const BLUE = '#004aad';
 
+// design1.html plot card (dc-tpl 1144-1168), value for value (user's choice, 2026-12-16)
 const s = StyleSheet.create({
-  // Wrapper: 8px of room above and right of the card for the corner ✕
-  wrap: { position: 'absolute', left: 12, right: 4, zIndex: 55, elevation: 19, paddingTop: 8, paddingRight: 8 },
+  // Wrapper: room above (10) and right (6) of the card for the corner ✕; the card's right edge stays 12 from the screen
+  wrap: { position: 'absolute', left: 12, right: 6, zIndex: 55, elevation: 19, paddingTop: 10, paddingRight: 6 },
   card: {
     elevation: 19,
-    backgroundColor: '#fff', borderRadius: 16, paddingHorizontal: 14, paddingTop: 6, paddingBottom: 12, gap: 2,
-    borderWidth: 1, borderColor: 'rgba(0,0,0,0.06)',
-    shadowColor: '#141828', shadowOpacity: 0.18, shadowRadius: 12, shadowOffset: { width: 0, height: 8 },
+    backgroundColor: '#fff', borderRadius: 14,
+    shadowColor: '#141828', shadowOpacity: 0.2, shadowRadius: 24, shadowOffset: { width: 0, height: 8 },
   },
-  top: { height: 22, alignItems: 'center', justifyContent: 'center' },
-  handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: '#d9dde3' },
+  top: { alignItems: 'center', paddingTop: 4 },
+  handle: { width: 28, height: 3, borderRadius: 2, backgroundColor: '#d9dde3' },
   close: {
-    position: 'absolute', right: 0, top: 0, width: 24, height: 24, borderRadius: 12, zIndex: 2, elevation: 21,
-    alignItems: 'center', justifyContent: 'center', backgroundColor: '#eceef1', borderWidth: 1.5, borderColor: '#fff',
+    position: 'absolute', right: 0, top: 0, width: 26, height: 26, borderRadius: 13, zIndex: 2, elevation: 21,
+    alignItems: 'center', justifyContent: 'center', backgroundColor: '#f1f3f6', borderWidth: 2, borderColor: '#fff',
+    shadowColor: '#141828', shadowOpacity: 0.22, shadowRadius: 6, shadowOffset: { width: 0, height: 2 },
   },
-  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   zone: {
-    flexShrink: 1, fontSize: 11, fontFamily: fonts.bold, color: BLUE, backgroundColor: '#e6eefa',
-    paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, overflow: 'hidden',
+    flexShrink: 1, fontSize: 11, fontFamily: fonts.bold, color: BLUE, backgroundColor: '#eef3fb',
+    paddingHorizontal: 6, borderRadius: 999, overflow: 'hidden',
   },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  texts: { flex: 1, gap: 2 },
-  title: { flexShrink: 0, fontSize: 16, fontFamily: fonts.bold, color: '#14181f' },
-  sub: { fontSize: 12, fontFamily: fonts.regular, color: '#6b7380' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 2, paddingRight: 8, paddingBottom: 8, paddingLeft: 12 },
+  texts: { flex: 1, minWidth: 0, paddingRight: 4 },
+  title: { flexShrink: 0, fontSize: 15, fontFamily: fonts.extrabold, color: '#14181f' },
+  sub: { fontSize: 12, fontFamily: fonts.medium, color: '#6b7380' },
   gov: {
-    alignSelf: 'flex-start', maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 4,
-    marginTop: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999,
+    alignSelf: 'flex-start', maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 5,
+    marginTop: 4, height: 22, paddingHorizontal: 8, borderRadius: 999,
   },
-  govText: { flexShrink: 1, fontSize: 11, fontFamily: fonts.bold },
+  govText: { flexShrink: 1, fontSize: 11, fontFamily: fonts.extrabold },
   pdf: {
-    width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center',
-    borderWidth: 1.5, borderColor: '#cfdcf0', backgroundColor: '#fff',
+    width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#fff',
   },
   insights: {
-    height: 38, paddingLeft: 16, paddingRight: 12, borderRadius: 19, backgroundColor: BLUE,
+    height: 36, paddingLeft: 14, paddingRight: 10, borderRadius: 18, backgroundColor: BLUE,
     flexDirection: 'row', alignItems: 'center', gap: 4,
   },
-  insightsText: { fontSize: 14, fontFamily: fonts.bold, color: '#fff' },
+  insightsText: { fontSize: 13, fontFamily: fonts.bold, color: '#fff' },
 });

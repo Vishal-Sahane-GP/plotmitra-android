@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { ChevronLeft, ChevronRight } from 'lucide-react-native';
@@ -29,6 +29,19 @@ export function AccountPage({ visible, onClose, onOpenSaved, savedOpen }: {
   useBackClose(visible && !savedOpen && !logoutAsk, onClose);
   const [savedCount, setSavedCount] = useState<number | null>(null);
   const toast = useToast();
+  // Terms / Privacy row tapped: a spinner on the row until the page has opened
+  const [opening, setOpening] = useState<'terms' | 'privacy' | null>(null);
+  useEffect(() => {
+    if (!opening) return;
+    const t = setTimeout(() => setOpening(null), 1500);
+    return () => clearTimeout(t);
+  }, [opening]);
+  const openLegal = (doc: 'terms' | 'privacy') => {
+    if (opening) return;
+    setOpening(doc);
+    // Next frame, so the spinner shows before the page starts building
+    requestAnimationFrame(() => router.push(`/legal?doc=${doc}`));
+  };
 
   useEffect(() => {
     if (!visible) return;
@@ -72,16 +85,16 @@ export function AccountPage({ visible, onClose, onOpenSaved, savedOpen }: {
             <Row label="Downloaded reports" onPress={() => toast.show('Coming soon')} />
             <Row label="Language" value="English" onPress={() => toast.show('Coming soon')} />
             <Row label="Help & feedback" onPress={() => openFeedback({ source: 'profile' })} />
-            <Row label="Terms & Conditions" onPress={() => router.push('/legal?doc=terms')} />
-            <Row label="Privacy Policy" onPress={() => router.push('/legal?doc=privacy')} />
+            <Row label="Terms & Conditions" loading={opening === 'terms'} onPress={() => openLegal('terms')} />
+            <Row label="Privacy Policy" loading={opening === 'privacy'} onPress={() => openLegal('privacy')} />
             <Row label="Log out" danger onPress={() => setLogoutAsk(true)} />
           </View>
 
-          <Pressable onPress={() => router.push('/delete-account')} style={s.delete} accessibilityRole="button" accessibilityLabel="Delete account">
+          <Pressable onPress={() => router.push('/delete-account')} accessibilityRole="button" accessibilityLabel="Delete account"
+            style={({ pressed }) => [s.delete, pressed && { backgroundColor: '#fdf3f3' }]}>
             <View style={{ flex: 1 }}>
               <View style={s.deleteTitleRow}>
                 <Text style={s.deleteTitle}>Delete account</Text>
-                <View style={s.newBadge}><Text style={s.newBadgeText}>NEW</Text></View>
               </View>
               <Text style={s.deleteSub}>Permanently remove your account and data</Text>
             </View>
@@ -97,18 +110,21 @@ export function AccountPage({ visible, onClose, onOpenSaved, savedOpen }: {
   );
 }
 
-function Row({ label, value, onPress, danger, first }: { label: string; value?: string; onPress: () => void; danger?: boolean; first?: boolean }) {
+function Row({ label, value, onPress, danger, first, loading }: {
+  label: string; value?: string; onPress: () => void; danger?: boolean; first?: boolean; loading?: boolean;
+}) {
   return (
-    <Pressable onPress={onPress} style={[s.row, !first && s.rowSep]}>
+    <Pressable onPress={onPress}
+      style={({ pressed }) => [s.row, !first && s.rowSep, pressed && { backgroundColor: danger ? '#fdf3f3' : '#f5f6f8' }]}>
       <Text style={[s.rowLabel, danger && { color: C.red }]}>{label}</Text>
       {value != null && <Text style={s.rowValue}>{value}</Text>}
-      <ChevronRight size={16} color="#9aa1ab" />
+      {loading ? <ActivityIndicator size="small" color={C.blue} /> : <ChevronRight size={16} color="#9aa1ab" />}
     </Pressable>
   );
 }
 
 const s = StyleSheet.create({
-  page: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#f3f6fb', zIndex: 56, elevation: 24 },
+  page: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#eef3fb', zIndex: 56, elevation: 24 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 16 },
   back: { width: 36, height: 36, borderRadius: 18, backgroundColor: C.chip, alignItems: 'center', justifyContent: 'center' },
   title: { fontSize: 20, fontFamily: fonts.extrabold, color: C.dark },
@@ -116,7 +132,7 @@ const s = StyleSheet.create({
   planTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
   planKicker: { fontSize: 10, fontFamily: fonts.bold, letterSpacing: 0.8, textTransform: 'uppercase', color: '#bcd3f0' },
   planName: { fontSize: 18, fontFamily: fonts.extrabold, color: '#fff', marginTop: 2 },
-  upgrade: { height: 34, paddingHorizontal: 12, borderRadius: 10, backgroundColor: C.red, justifyContent: 'center' },
+  upgrade: { height: 44, paddingHorizontal: 12, borderRadius: 12, backgroundColor: C.red, justifyContent: 'center' },
   upgradeText: { color: '#fff', fontSize: 12.5, fontFamily: fonts.bold },
   planDesc: { marginTop: 10, fontSize: 12, lineHeight: 17, color: '#dbe7f7', fontFamily: fonts.regular },
   menu: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 16, overflow: 'hidden' },
@@ -124,11 +140,9 @@ const s = StyleSheet.create({
   rowSep: { borderTopWidth: 1, borderTopColor: C.line },
   rowLabel: { flex: 1, fontSize: 13.5, fontFamily: fonts.semibold, color: C.dark },
   rowValue: { fontSize: 12.5, color: C.faint, fontFamily: fonts.regular },
-  delete: { backgroundColor: '#fff', borderWidth: 1, borderStyle: 'dashed', borderColor: '#f3a5ab', borderRadius: 16, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  delete: { backgroundColor: '#fff', borderWidth: 1, borderStyle: 'dashed', borderColor: '#f3a6a9', borderRadius: 16, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 12 },
   deleteTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   deleteTitle: { fontSize: 13.5, fontFamily: fonts.semibold, color: C.red },
-  newBadge: { backgroundColor: C.red, borderRadius: 999, paddingHorizontal: 6, paddingVertical: 2 },
-  newBadgeText: { color: '#fff', fontSize: 9, fontFamily: fonts.extrabold, letterSpacing: 0.4 },
   deleteSub: { marginTop: 2, fontSize: 11.5, color: C.faint, fontFamily: fonts.regular },
   foot: { marginTop: 16, fontSize: 11, color: C.faint, textAlign: 'center', fontFamily: fonts.regular },
 });

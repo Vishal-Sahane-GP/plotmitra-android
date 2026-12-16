@@ -70,6 +70,28 @@ export const risksKey = (g: Geometry | null) => (g ? `risks|${JSON.stringify(g)}
 export const fetchRisks = (g: Geometry) =>
   planJson(`${ROOT}/api/spatial/intersect`, { method: 'POST', body: JSON.stringify({ geometry: g }) });
 
+/** One sanctioned layout (backend geo/views.py NearbyLayouts); every field but the name may be missing */
+export type SanctionedLayout = {
+  name: string;
+  lp_number?: string | null;
+  distance_m?: number | null;
+  direction?: string | null;
+  status?: string | null; // "FINAL" | "TENTATIVE"
+  year_label?: string | null;
+  plots?: number | null;
+  area_ha?: number | null;
+  authority?: string | null;
+  facts?: { label: string; value: string }[] | null;
+  amenities?: string[] | null;
+  /** The layout's outline (GeoJSON, 4326): drawn by "View on map" */
+  geometry?: { type: 'Polygon'; coordinates: number[][][] } | { type: 'MultiPolygon'; coordinates: number[][][][] } | null;
+};
+export type LayoutsReply = { radius_m: number; layouts_found: number; layouts: SanctionedLayout[] };
+
+export const layoutsKey = (g: Geometry | null) => (g ? `layouts|${JSON.stringify(g)}` : null);
+export const fetchLayouts = (g: Geometry) =>
+  planJson<LayoutsReply>(`${ROOT}/api/layouts/nearby`, { method: 'POST', body: JSON.stringify({ geometry: g, radius_m: 1000 }) });
+
 /** Maharashtra ASR years run April → March; latest first */
 export function financialYears(startYear = 2015) {
   const now = new Date();

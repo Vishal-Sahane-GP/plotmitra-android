@@ -36,6 +36,12 @@ export type ToolOverlay = {
   casing?: boolean;
 };
 
+/** Sanctioned layouts shown on the map (Land Insights "View on map"): green outline + name, as in the design */
+export type LayoutShape = {
+  name: string;
+  geometry: { type: 'Polygon'; coordinates: number[][][] } | { type: 'MultiPolygon'; coordinates: number[][][][] };
+};
+
 /** `pin`: a plain teardrop pin without the label card (Download panel's selected plot) */
 export type SearchMarker = { coord: [number, number]; title: string; subtitle?: string; color: string; pin?: boolean };
 
@@ -101,6 +107,9 @@ type MapState = {
   getCenter: () => [number, number];
   /** zoom >= 15 (plot level); changes only when that line is crossed */
   atPlotZoom: boolean;
+  /** zoom >= 14 (design): the DP layers take the opacity slider's value and the slider / Compare show;
+   *  below it they are fully solid. Changes only when that line is crossed */
+  atDpZoom: boolean;
 
   basemap: Basemap;
   setBasemap: (b: Basemap) => void;
@@ -137,6 +146,9 @@ type MapState = {
   setSearchMarker: (m: SearchMarker | null) => void;
   highlightPlot: HighlightPlot | null;
   setHighlightPlot: (p: HighlightPlot | null) => void;
+  /** Sanctioned layouts drawn on the map; null = none */
+  layoutShapes: LayoutShape[] | null;
+  setLayoutShapes: (l: LayoutShape[] | null) => void;
   waybackRelease: string | null;
   setWaybackRelease: (r: string | null) => void;
   /** The release the map has finished drawing (all tiles in); differs from waybackRelease while loading */
@@ -160,6 +172,7 @@ const Ctx = createContext<MapState | null>(null);
 // Live zoom, rounded to 0.1, in its own context so only the small zoom badge re-renders while the map moves
 const ZoomCtx = createContext(10);
 export const PLOT_ZOOM = 15;
+export const DP_ZOOM = 14;
 
 // Layer toggles reported to analytics, with the web app's event names (dp.jsx)
 const TRACKED_LAYERS: Partial<Record<keyof LayerVisibility, { name: string; layer: string }>> = {
@@ -189,6 +202,7 @@ export function MapProvider({ children }: { children: ReactNode }) {
 
   const [liveZoom, setLiveZoom] = useState(10);
   const [atPlotZoom, setAtPlotZoom] = useState(false);
+  const [atDpZoom, setAtDpZoom] = useState(false);
   const [basemap, setBasemap_] = useState<Basemap>('osm');
   const [visibility, setVisibility] = useState<LayerVisibility>(DEFAULT_VISIBILITY);
   const [dpVisible, setDpVisible_] = useState(true);
@@ -198,6 +212,7 @@ export function MapProvider({ children }: { children: ReactNode }) {
   const [overlays, setOverlays_] = useState<Record<string, ToolOverlay | null>>({});
   const [searchMarker, setSearchMarker] = useState<SearchMarker | null>(null);
   const [highlightPlot, setHighlightPlot] = useState<HighlightPlot | null>(null);
+  const [layoutShapes, setLayoutShapes] = useState<LayoutShape[] | null>(null);
   const [waybackRelease, setWaybackReleaseState] = useState<string | null>(null);
   const [waybackDrawn, setWaybackDrawn] = useState<string | null>(null);
   // A fully drawn frame right after the change can still be the old imagery (the new source isn't
@@ -264,6 +279,7 @@ export function MapProvider({ children }: { children: ReactNode }) {
     centerRef.current = c;
     setLiveZoom(Math.round(z * 10) / 10);   // same value → no re-render
     setAtPlotZoom(z >= PLOT_ZOOM);
+    setAtDpZoom(z >= DP_ZOOM);
     if (zoomTimer.current) clearTimeout(zoomTimer.current);
     zoomTimer.current = setTimeout(() => {
       const zoom = zoomRef.current;
@@ -293,6 +309,7 @@ export function MapProvider({ children }: { children: ReactNode }) {
         setRestoredCamera({ zoom, center });
         setLiveZoom(Math.round(zoom * 10) / 10);
         setAtPlotZoom(zoom >= PLOT_ZOOM);
+        setAtDpZoom(zoom >= DP_ZOOM);
       }
       if (s.basemap && s.basemap in BASEMAPS) setBasemap_(s.basemap as Basemap);
       const savedVis = s.visibility;
@@ -387,11 +404,8 @@ export function MapProvider({ children }: { children: ReactNode }) {
     cameraRef.current?.fitBounds([w, s, e, n], {
       padding: { top: 80, bottom: 80, left: 80, right: 80 }, duration: 1800, easing: 'fly',
     });
-    setSearchMarker({
-      coord: p.center, color: '#ef4444', title: p.name,
-      subtitle: [p.properties?.taluka && `Taluka ${p.properties.taluka}`, p.properties?.district && `District ${p.properties.district}`]
-        .filter(Boolean).join(' · ') || undefined,
-    });
+    // Design: name only above a red #e3262d dot
+    setSearchMarker({ coord: p.center, color: '#e3262d', title: p.name });
   }, [flyTo]);
 
   const queryAt = useCallback((point: [number, number], layers: string[]) =>
@@ -505,14 +519,15 @@ export function MapProvider({ children }: { children: ReactNode }) {
   const selectedShape = shape && shape.key === selectedParcel ? shape : null;
 
   const value = useMemo<MapState>(() => ({
-    cameraRef, mapReady, isMapReady, markMapReady, releaseMap, setCamera, getCenter, atPlotZoom,
+    cameraRef, mapReady, isMapReady, markMapReady, releaseMap, setCamera, getCenter, atPlotZoom, atDpZoom,
     basemap, setBasemap, visibility, setLayer, setOverlays, dpVisible, setDpVisible, opacity, setOpacity,
     tool, setTool, claimPress, pressHandler, blockParcelTap, setBlockParcelTap, viewSync, setViewSync,
     selectedParcel, setSelectedParcel, selectedShape,
     overlays, setOverlay, searchMarker, setSearchMarker, highlightPlot, setHighlightPlot, waybackRelease, setWaybackRelease, waybackDrawn, markFrameDrawn,
+    layoutShapes, setLayoutShapes,
     flyTo, fitBounds, getZoom, goToPlace, parcelAt, project, unproject, queryAt,
-  }), [mapReady, isMapReady, markMapReady, releaseMap, setCamera, getCenter, atPlotZoom, basemap, setBasemap, visibility, setLayer, setOverlays, dpVisible, setDpVisible, opacity, tool, claimPress, setBlockParcelTap, setViewSync,
-    selectedParcel, selectedShape, overlays, setOverlay, searchMarker, highlightPlot, waybackRelease, waybackDrawn, setWaybackRelease, markFrameDrawn, flyTo, fitBounds, getZoom, goToPlace, parcelAt, project, unproject, queryAt]);
+  }), [mapReady, isMapReady, markMapReady, releaseMap, setCamera, getCenter, atPlotZoom, atDpZoom, basemap, setBasemap, visibility, setLayer, setOverlays, dpVisible, setDpVisible, opacity, tool, claimPress, setBlockParcelTap, setViewSync,
+    selectedParcel, selectedShape, overlays, setOverlay, searchMarker, highlightPlot, layoutShapes, waybackRelease, waybackDrawn, setWaybackRelease, markFrameDrawn, flyTo, fitBounds, getZoom, goToPlace, parcelAt, project, unproject, queryAt]);
 
   return (
     <Ctx.Provider value={value}>

@@ -20,15 +20,21 @@ import { OtpInput, type OtpInputHandle } from '@/components/OtpInput';
 import { useBackClose } from '@/components/ui';
 import { ConsentForm } from '@/features/consent/TermsConsentCard';
 import { ApiError, authApi } from '@/lib/api';
-import { BRAND_BLUE, OTP_LENGTH, OTP_RESEND_SECONDS } from '@/lib/config';
+import { OTP_LENGTH, OTP_RESEND_SECONDS } from '@/lib/config';
 import { acceptConsent, getConsent } from '@/lib/consentApi';
 import { events } from '@/lib/events';
 import { fonts } from '@/lib/fonts';
 import { saveTokens } from '@/lib/storage';
 
+// Design colors for this screen
+const BLUE = '#004aad';
+const RED = '#e3262d';
+
 const msg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
 
 type Tokens = { access: string; refresh: string };
+
+export { ErrorScreen as ErrorBoundary } from '@/components/ErrorScreen';
 
 export default function Login() {
   const insets = useSafeAreaInsets();
@@ -90,9 +96,11 @@ export default function Login() {
   };
 
   // web: handleResend → clears the boxes and calls send-otp again
+  // Its own spinner ("Sending…" in the link's place), so the Verify button doesn't look busy meanwhile
+  const [resending, setResending] = useState(false);
   const resend = async () => {
-    if (timer > 0 || loading) return;
-    setError(''); setOtp(''); setLoading(true);
+    if (timer > 0 || loading || resending) return;
+    setError(''); setOtp(''); setResending(true);
     try {
       await authApi.sendOtp(mobile);
       setTimer(OTP_RESEND_SECONDS);
@@ -102,7 +110,7 @@ export default function Login() {
     } catch (e) {
       setError(msg(e, 'Could not resend OTP. Try again.'));
     } finally {
-      setLoading(false);
+      setResending(false);
     }
   };
 
@@ -149,8 +157,14 @@ export default function Login() {
   /** Terms step → Continue: sent to the server (or kept on the phone and sent at the next app open), then the map */
   const acceptTerms = async (offers: boolean) => {
     if (!pendingLogin) return;
-    await acceptConsent(mobile, offers);
-    await finishLogin(pendingLogin);
+    setError('');
+    try {
+      await acceptConsent(mobile, offers);
+      await finishLogin(pendingLogin);
+    } catch {
+      // Saving the login on the phone failed: say so, Continue can be tapped again
+      setError('Could not complete login. Please try again.');
+    }
   };
 
   return (
@@ -190,7 +204,7 @@ export default function Login() {
                     placeholderTextColor="#9ca3af"
                     accessibilityLabel="Mobile number"
                     style={styles.input}
-                    selectionColor={BRAND_BLUE}
+                    selectionColor={BLUE}
                   />
                 </View>
                 {!!error && <ErrorLine error={error} />}
@@ -203,8 +217,8 @@ export default function Login() {
               <View style={styles.header}>
                 <Pressable onPress={back} hitSlop={10} style={styles.backBtn} accessibilityLabel="Change number">
                   <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                    <Path d="M19 12H5" stroke="#6b7280" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-                    <Path d="m11 18-6-6 6-6" stroke="#6b7280" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+                    <Path d="M19 12H5" stroke="#6b7380" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+                    <Path d="m11 18-6-6 6-6" stroke="#6b7380" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
                   </Svg>
                 </Pressable>
                 <View style={{ gap: 4 }}>
@@ -224,9 +238,16 @@ export default function Login() {
                 <Text style={styles.muted}>Resend in 0:{String(timer).padStart(2, '0')}</Text>
               ) : (
                 <View style={styles.resendRow}>
-                  <Pressable onPress={resend} hitSlop={8}>
-                    <Text style={styles.link}>Resend OTP</Text>
-                  </Pressable>
+                  {resending ? (
+                    <View style={styles.sending} accessibilityRole="progressbar" accessibilityLabel="Sending OTP">
+                      <ActivityIndicator size="small" color={BLUE} />
+                      <Text style={styles.link}>Sending…</Text>
+                    </View>
+                  ) : (
+                    <Pressable onPress={resend} hitSlop={8}>
+                      <Text style={styles.link}>Resend OTP</Text>
+                    </Pressable>
+                  )}
                 </View>
               )}
             </View>
@@ -234,6 +255,7 @@ export default function Login() {
             // After a correct OTP, before the map: same form as the map's consent card, no way back
             <View style={styles.section}>
               <ConsentForm initialMarketing={marketing} onAccept={acceptTerms} />
+              {!!error && <ErrorLine error={error} center />}
             </View>
           )}
         </View>
@@ -247,7 +269,7 @@ function ErrorLine({ error, center }: { error: string; center?: boolean }) {
   return (
     <View style={[styles.errorRow, center && { justifyContent: 'center' }]}>
       <Svg width={14} height={14} viewBox="0 0 20 20">
-        <Path fill="#ef4444" fillRule="evenodd" clipRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" />
+        <Path fill={RED} fillRule="evenodd" clipRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" />
       </Svg>
       <Text style={styles.error}>{error}</Text>
     </View>
@@ -270,7 +292,7 @@ function PrimaryButton({ label, loading, disabled, onPress }: { label: string; l
 
 const styles = StyleSheet.create({
   // Design: the map still shows through
-  overlay: { flex: 1, backgroundColor: 'rgba(14,18,28,0.6)' },
+  overlay: { flex: 1, backgroundColor: 'rgba(10,6,22,0.85)' },
   scroll: { flexGrow: 1, paddingHorizontal: 16, alignItems: 'center' },
   card: {
     width: '100%',
@@ -278,35 +300,36 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
     borderRadius: 16,
     overflow: 'hidden',
-    elevation: 12,
+    boxShadow: '0px 12px 24px rgba(0,0,0,0.3)',
   },
   section: { padding: 24, gap: 20 },
   // splash-logo.png has space around the pin: a 130 box shows it ~63×98, as the web's 170px-wide sky-logo
-  logo: { alignSelf: 'center', width: 130, height: 130, marginBottom: 8 },
+  logo: { alignSelf: 'center', width: 130, height: 130 },
   field: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    height: 50,
-    paddingHorizontal: 14,
+    height: 48,
+    paddingHorizontal: 13,
     borderRadius: 10,
-    borderWidth: 1,
-    borderColor: BRAND_BLUE,   // design: blue always, red on error
+    borderWidth: 2,
+    borderColor: BLUE,   // design: blue always, red on error
   },
-  fieldError: { borderColor: '#e3262d' },
-  prefix: { fontSize: 16, fontFamily: fonts.regular, color: '#6b7280' },
-  divider: { width: 1, height: 20, backgroundColor: '#e5e7eb' },
-  input: { flex: 1, fontSize: 16, fontFamily: fonts.semibold, color: '#111827', paddingVertical: 0 },
+  fieldError: { borderColor: RED },
+  prefix: { fontSize: 16, fontFamily: fonts.semibold, color: '#6b7380' },
+  divider: { width: 1, height: 20, backgroundColor: '#e6e9ee' },
+  input: { flex: 1, fontSize: 16, fontFamily: fonts.semibold, color: '#14181f', paddingVertical: 0 },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  error: { fontSize: 12, fontFamily: fonts.semibold, color: '#ef4444' },
+  error: { fontSize: 12, fontFamily: fonts.semibold, color: RED },
   header: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   backBtn: { width: 36, height: 36, marginLeft: -8, marginTop: -4, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
-  title: { fontSize: 20, fontFamily: fonts.semibold, color: '#111827' },
-  sub: { fontSize: 14, fontFamily: fonts.regular, color: '#6b7280' },
-  button: { height: 50, borderRadius: 10, backgroundColor: BRAND_BLUE, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  buttonText: { color: '#fff', fontSize: 15, fontFamily: fonts.semibold },
-  muted: { fontSize: 14, fontFamily: fonts.regular, color: '#9ca3af', textAlign: 'center' },
+  title: { fontSize: 20, fontFamily: fonts.semibold, color: '#14181f' },
+  sub: { fontSize: 14, fontFamily: fonts.regular, color: '#6b7380' },
+  button: { height: 48, borderRadius: 12, backgroundColor: BLUE, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  buttonText: { color: '#fff', fontSize: 15, fontFamily: fonts.bold },
+  muted: { fontSize: 14, fontFamily: fonts.regular, color: '#9aa1ab', textAlign: 'center' },
   resendRow: { flexDirection: 'row', justifyContent: 'center', gap: 10 },
+  sending: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   resent: { fontSize: 13, fontFamily: fonts.semibold, color: '#16a34a', textAlign: 'center' },
-  link: { fontSize: 14, fontFamily: fonts.semibold, color: BRAND_BLUE },
+  link: { fontSize: 14, fontFamily: fonts.semibold, color: BLUE },
 });

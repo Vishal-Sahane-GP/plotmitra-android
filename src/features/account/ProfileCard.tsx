@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Check, Pencil } from 'lucide-react-native';
 import { C } from '@/components/ui';
+import { SkGroup, SkLine, Skel } from '@/components/Skeleton';
 import { fonts } from '@/lib/fonts';
 import { kv } from '@/lib/kv';
 import { ApiError, type UserProfile } from '@/lib/api';
@@ -43,6 +44,8 @@ export function ProfileCard({ user, mobile, onSaved }: { user: UserProfile | nul
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  // First load on a phone with no copy yet: placeholders until the server answers (not "Add details" first)
+  const [fetching, setFetching] = useState(() => !!user && !anyOf(loadDetails(user)));
   // The server's details replace the phone's copy; offline or failing, the copy stays shown
   useEffect(() => {
     if (!user) return;
@@ -64,7 +67,9 @@ export function ProfileCard({ user, mobile, onSaved }: { user: UserProfile | nul
         kv.set(syncedKey(user.id), '1');
         kv.set(keyFor(user.id), JSON.stringify(server));
         setDetails(server);
-      } catch { /* offline / not available yet: keep the phone's copy */ }
+      } catch { /* offline / not available yet: keep the phone's copy */ } finally {
+        if (alive) setFetching(false);
+      }
     })();
     return () => { alive = false; };
   }, [user]);
@@ -115,9 +120,12 @@ export function ProfileCard({ user, mobile, onSaved }: { user: UserProfile | nul
               </View>
             )}
           </View>
-          {user && <Text style={s.summary} numberOfLines={1}>{summary}</Text>}
+          {user && (fetching
+            ? <SkGroup><SkLine h={16}><Skel w="62%" h={8} r={4} d={0.1} /></SkLine></SkGroup>
+            : <Text style={s.summary} numberOfLines={1}>{summary}</Text>)}
         </View>
-        {user && !editing && (
+        {user && !editing && fetching && <Skel w={64} h={26} r={13} d={0.2} />}
+        {user && !editing && !fetching && (
           <Pressable onPress={startEdit} style={s.editBtn} accessibilityRole="button">
             <Pencil size={12} color={C.blue} strokeWidth={2.4} />
             <Text style={s.editText}>{hasAny ? 'Edit' : 'Add details'}</Text>
@@ -125,7 +133,7 @@ export function ProfileCard({ user, mobile, onSaved }: { user: UserProfile | nul
         )}
       </View>
 
-      {/* Only after the user saved details, and only the fields they filled in */}
+      {/* Only the details the user filled in (user's choice, 2026-12-16) */}
       {details && hasAny && !editing && (
         <View style={s.rows}>
           {!!details.email && <InfoRow label="Email" value={details.email} />}
@@ -138,7 +146,7 @@ export function ProfileCard({ user, mobile, onSaved }: { user: UserProfile | nul
         <View style={s.form}>
           <Field label="Mobile number" required>
             <View style={[s.input, s.inputLocked]}><Text style={s.lockedText}>{mobile}</Text></View>
-            <Text style={s.hint}>Used to log in. Contact support to change it.</Text>
+            <Text style={s.hint}>Used for login · change via support</Text>
           </Field>
           <Field label="Email">
             <TextInput
@@ -148,9 +156,9 @@ export function ProfileCard({ user, mobile, onSaved }: { user: UserProfile | nul
               keyboardType="email-address" autoCapitalize="none" autoCorrect={false} autoComplete="email"
               style={[s.input, !!emailError && { borderColor: C.red }]}
             />
-            {!!emailError && <Text style={[s.hint, { color: C.red }]}>{emailError}</Text>}
+            {!!emailError && <Text style={s.error}>{emailError}</Text>}
           </Field>
-          <Field label="Profession">
+          <Field label="Profession" gap={6}>
             <View style={s.chips}>
               {PROFESSIONS.map((p) => {
                 const on = draft.profession === p;
@@ -166,13 +174,16 @@ export function ProfileCard({ user, mobile, onSaved }: { user: UserProfile | nul
             <TextInput
               value={draft.company}
               onChangeText={(company) => setDraft((d) => ({ ...d, company }))}
-              placeholder="Company or firm" placeholderTextColor="#9aa1ab"
+              placeholder="e.g. Patil Developers" placeholderTextColor="#9aa1ab"
               autoCapitalize="words" style={s.input}
             />
           </Field>
           {!!saveError && <Text style={[s.hint, { color: C.red }]}>{saveError}</Text>}
           <View style={s.actions}>
-            <Pressable onPress={() => setEditing(false)} disabled={saving} style={[s.actionBtn, s.cancel, saving && { opacity: 0.5 }]}><Text style={s.cancelText}>Cancel</Text></Pressable>
+            <Pressable onPress={() => setEditing(false)} disabled={saving}
+              style={({ pressed }) => [s.actionBtn, s.cancel, pressed && { backgroundColor: '#f1f6fd' }, saving && { opacity: 0.5 }]}>
+              <Text style={s.cancelText}>Cancel</Text>
+            </Pressable>
             <Pressable onPress={save} disabled={saving} style={[s.actionBtn, s.save, saving && { opacity: 0.8 }]}>
               {saving ? <ActivityIndicator size="small" color="#fff" /> : <Text style={s.saveText}>Save</Text>}
             </Pressable>
@@ -192,10 +203,14 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Field({ label, required, children }: { label: string; required?: boolean; children: ReactNode }) {
+function Field({ label, required, gap = 4, children }: { label: string; required?: boolean; gap?: number; children: ReactNode }) {
   return (
-    <View style={{ gap: 6 }}>
-      <Text style={s.fieldLabel}>{label}{required ? <Text style={{ color: C.red }}> *</Text> : <Text style={s.optional}>  optional</Text>}</Text>
+    <View style={{ gap }}>
+      {/* Design: label on the left, "Required" / "Optional" on the right */}
+      <View style={s.fieldHead}>
+        <Text style={s.fieldLabel}>{label}</Text>
+        {required ? <Text style={s.required}>Required</Text> : <Text style={s.optional}>Optional</Text>}
+      </View>
       {children}
     </View>
   );
@@ -217,22 +232,28 @@ const s = StyleSheet.create({
   infoRow: { flexDirection: 'row', alignItems: 'center', minHeight: 36, gap: 10, borderBottomWidth: 1, borderBottomColor: '#f4f5f7' },
   infoLabel: { width: 84, fontSize: 12, color: C.faint, fontFamily: fonts.regular },
   infoValue: { flex: 1, fontSize: 13, color: C.dark, fontFamily: fonts.semibold },
-  form: { marginTop: 12, gap: 12, borderTopWidth: 1, borderTopColor: C.line, paddingTop: 12 },
-  fieldLabel: { fontSize: 12, fontFamily: fonts.semibold, color: C.dark },
+  form: { marginTop: 12, gap: 10, borderTopWidth: 1, borderTopColor: C.line, paddingTop: 12 },
+  fieldHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  fieldLabel: { fontSize: 12, fontFamily: fonts.bold, color: '#374151' },
+  required: { fontSize: 11, color: C.red, fontFamily: fonts.bold },
   optional: { fontSize: 11, color: '#9aa1ab', fontFamily: fonts.regular },
-  input: { height: 42, borderWidth: 1, borderColor: '#d5dae2', borderRadius: 10, paddingHorizontal: 12, fontSize: 13.5, color: C.dark, fontFamily: fonts.regular, justifyContent: 'center' },
-  inputLocked: { backgroundColor: C.chip },
-  lockedText: { fontSize: 13.5, color: C.faint, fontFamily: fonts.semibold },
-  hint: { fontSize: 11, color: C.faint, fontFamily: fonts.regular },
+  input: {
+    height: 44, borderWidth: 1.5, borderColor: '#d5dae2', borderRadius: 10, paddingHorizontal: 12,
+    fontSize: 14, color: C.dark, fontFamily: fonts.regular, justifyContent: 'center', backgroundColor: '#fff',
+  },
+  inputLocked: { backgroundColor: '#f5f6f8', borderWidth: 0 },
+  lockedText: { fontSize: 14, color: '#4a5260', fontFamily: fonts.semibold },
+  hint: { fontSize: 11, color: '#9aa1ab', fontFamily: fonts.regular },
+  error: { fontSize: 11, color: '#c01010', fontFamily: fonts.semibold },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  chip: { paddingHorizontal: 10, height: 30, borderRadius: 999, borderWidth: 1, borderColor: C.border, backgroundColor: '#fff', justifyContent: 'center' },
-  chipOn: { borderColor: C.blue, backgroundColor: '#eef4fc' },
-  chipText: { fontSize: 12, color: '#374151', fontFamily: fonts.regular },
-  chipTextOn: { color: C.blue, fontFamily: fonts.bold },
-  actions: { flexDirection: 'row', gap: 8, marginTop: 2 },
-  actionBtn: { flex: 1, height: 40, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  cancel: { backgroundColor: C.chip },
-  cancelText: { fontSize: 13, fontFamily: fonts.bold, color: C.dark },
-  save: { backgroundColor: C.blue },
+  chip: { paddingHorizontal: 12, height: 32, borderRadius: 999, borderWidth: 1.5, borderColor: C.border, backgroundColor: '#fff', justifyContent: 'center' },
+  chipOn: { borderColor: C.blue, backgroundColor: '#eef3fb' },
+  chipText: { fontSize: 12, color: '#374151', fontFamily: fonts.bold },
+  chipTextOn: { color: C.blue },
+  actions: { flexDirection: 'row', gap: 8, paddingTop: 2 },
+  actionBtn: { flex: 1, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  cancel: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#cfdcf0' },
+  cancelText: { fontSize: 13, fontFamily: fonts.bold, color: C.blue },
+  save: { flex: 1.4, backgroundColor: C.blue },
   saveText: { fontSize: 13, fontFamily: fonts.bold, color: '#fff' },
 });

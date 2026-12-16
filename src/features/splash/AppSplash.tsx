@@ -23,8 +23,9 @@ const LOGO_SCALE = LOGO_SIZE / 148;
 const LIFT = 118;
 
 const MIN_DURATION = 1900;   // intro sequence ends at 1.4s, then a 0.5s hold
-// Design exit: fades out while rising 12px, over 0.65s
-const FADE = 650;
+// Design exit: fades out while rising 12px, over 0.6s on cubic-bezier(.4,0,.2,1)
+const FADE = 600;
+const EASE_EXIT = Easing.bezier(0.4, 0, 0.2, 1);
 const EXIT_SHIFT = 12;
 const PHRASES = ['DP Maps', 'Land Parcels', 'Satellite Imagery'];
 // Typing plays all phrases once (~6.6s in all) and the splash waits for it before leaving
@@ -68,8 +69,8 @@ const F_SAMPLES = (() => {
   let L = 0;
   for (const g of F_SEGS) {
     let prev = g[0];
-    for (let j = 1; j <= 30; j++) {
-      const q = bez(g, j / 30);
+    for (let j = 1; j <= 40; j++) {   // design measures each segment with 40 steps
+      const q = bez(g, j / 40);
       L += Math.hypot(q[0] - prev[0], q[1] - prev[1]);
       pts.push(q); dist.push(L); prev = q;
     }
@@ -337,6 +338,8 @@ export function AppSplash({ ready, onShown, onLeave, onDone }: {
   const [skipped, setSkipped] = useState(false);
   const name = useFadeIn(300, started);
   const desc = useFadeIn(550, started);
+  // Design: the "Sky is the Limit" block fades in and rises 6px at 0.55s (spFade), around its own animation
+  const tagline = useFadeIn(550, started);
   const version = Application.nativeApplicationVersion;
 
   useEffect(() => {
@@ -352,7 +355,8 @@ export function AppSplash({ ready, onShown, onLeave, onDone }: {
           Animated.timing(ripple, { toValue: 1, duration: 1600, easing: Easing.out(Easing.ease), useNativeDriver: true }),
         ])),
       ]),
-      loop(bar, 1400),
+      // pmbar: 1.4s CSS ease-in-out
+      loop(bar, 1400, Easing.bezier(0.42, 0, 0.58, 1)),
     ];
     loops.forEach((l) => l.start());
     return () => loops.forEach((l) => l.stop());
@@ -365,7 +369,7 @@ export function AppSplash({ ready, onShown, onLeave, onDone }: {
     const t = setTimeout(() => {
       setLeaving(true);   // like pm-leaving: taps go through to the app while fading
       onLeave?.();
-      Animated.timing(fade, { toValue: 0, duration: FADE, easing: Easing.inOut(Easing.ease), useNativeDriver: true }).start(() => onDone());
+      Animated.timing(fade, { toValue: 0, duration: FADE, easing: EASE_EXIT, useNativeDriver: true }).start(() => onDone());
     }, wait);
     return () => clearTimeout(t);
   }, [ready, started, typingDone, skipped, fade, onDone, onLeave]);
@@ -424,7 +428,7 @@ export function AppSplash({ ready, onShown, onLeave, onDone }: {
           <Animated.View style={[s.center, { top: cy + LOGO_SIZE / 2 + 24 }, liftStyle]}>
             <View style={s.titles}>
               <Animated.Text style={[s.name, name]}>Plot<Text style={{ color: RED }}>Mitra</Text></Animated.Text>
-              <FlightTagline started={started} />
+              <Animated.View style={tagline}><FlightTagline started={started} /></Animated.View>
             </View>
             <TypingLine started={started} onDone={onTyped} />
           </Animated.View>
@@ -453,8 +457,8 @@ const s = StyleSheet.create({
   logoWrap: { position: 'absolute', left: '50%', marginLeft: -LOGO_SIZE / 2, width: LOGO_SIZE, height: LOGO_SIZE },
   logoShadow: {
     position: 'absolute', top: 0, left: 0, width: LOGO_SIZE, height: LOGO_SIZE, borderRadius: 40 * LOGO_SCALE, backgroundColor: '#fff',
-    shadowColor: BLUE, shadowOpacity: 0.18, shadowRadius: 20 * LOGO_SCALE,
-    shadowOffset: { width: 0, height: 18 * LOGO_SCALE }, elevation: 14 * LOGO_SCALE,
+    // Design: box-shadow 0 18px 20px rgba(0,74,173,0.18) — same blue shadow on iOS and Android
+    boxShadow: `0 ${18 * LOGO_SCALE}px ${20 * LOGO_SCALE}px rgba(0,74,173,0.18)`,
   },
   logo: { width: LOGO_SIZE, height: LOGO_SIZE, borderRadius: 40 * LOGO_SCALE, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
   pin: { width: 70 * LOGO_SCALE, height: 111 * LOGO_SCALE },
@@ -463,7 +467,8 @@ const s = StyleSheet.create({
     height: 12 * LOGO_SCALE, borderRadius: 22 * LOGO_SCALE, borderWidth: 2 * LOGO_SCALE, borderColor: BLUE,
   },
   center: { position: 'absolute', left: 0, right: 0, alignItems: 'center', gap: 24 },
-  titles: { alignItems: 'center', gap: 14 },
+  // Design: 8 between the name and the tagline block, which has 14 more on top (22 in all)
+  titles: { alignItems: 'center', gap: 8 },
   name: { fontSize: 38, lineHeight: 46, fontFamily: fonts.extrabold, letterSpacing: -0.76, color: BLUE },
   type: { height: 28, flexDirection: 'row', alignItems: 'center', gap: 6 },
   explore: { fontSize: 18, fontFamily: fonts.semibold, color: '#0a2540' },
@@ -477,7 +482,7 @@ const s = StyleSheet.create({
 });
 
 const f = StyleSheet.create({
-  box: { width: FW, height: FH },
+  box: { width: FW, height: FH, marginTop: 14 },
   word: { position: 'absolute', width: 100, textAlign: 'center', fontSize: 15, fontFamily: fonts.bold, color: BLUE },
   limit: { fontSize: 20, fontFamily: fonts.extrabold, color: RED },
   pulse: { position: 'absolute', width: 10, height: 10, borderRadius: 5, backgroundColor: RED },

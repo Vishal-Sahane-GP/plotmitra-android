@@ -13,19 +13,21 @@ export function ShareLocationCard({ lat, lng, onClose }: { lat: number; lng: num
   const link = googleMapsLink(lat, lng);
 
   const copy = async () => {
-    await Clipboard.setStringAsync(link);
+    try { await Clipboard.setStringAsync(link); } catch { return; }
     setCopied(true);
     setTimeout(() => setCopied(false), 1500);
   };
 
   const targets = [
-    { label: 'Google Maps', icon: <MapPin size={18} color="#1a73e8" />, bg: '#e8f0fe', onPress: () => Linking.openURL(link) },
+    { label: 'Google Maps', icon: <MapPin size={18} color="#1a73e8" />, bg: '#e8f0fe', onPress: () => { Linking.openURL(link).catch(() => {}); } },
     {
       label: 'WhatsApp', icon: <MessageCircle size={18} color="#15803d" />, bg: '#e7f8ee',
-      onPress: () => Linking.openURL(`whatsapp://send?text=${encodeURIComponent(link)}`)
-        .catch(() => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(link)}`)),
+      onPress: () => { Linking.openURL(`whatsapp://send?text=${encodeURIComponent(link)}`)
+        .catch(() => Linking.openURL(`https://wa.me/?text=${encodeURIComponent(link)}`))
+        .catch(() => {}); },
     },
-    { label: 'More…', icon: <Share2 size={18} color="#7c3aed" />, bg: '#f3effe', onPress: () => Share.share({ message: link, title: 'Plot location' }) },
+    { label: 'More…', icon: <Share2 size={18} color="#7c3aed" />, bg: '#f3effe',
+      onPress: () => { Share.share({ message: link, title: 'Plot location' }).catch(() => {}); } },
   ];
 
   return (

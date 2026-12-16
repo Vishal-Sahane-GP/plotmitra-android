@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Easing, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Svg, { Path, Rect } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Sharing from 'expo-sharing';
-import { Check, Download, Lock, MousePointer2, X } from 'lucide-react-native';
+import { Check, X } from 'lucide-react-native';
 import { Sheet, useToast } from '@/components/ui';
-import { LoginGate } from '@/features/insights/LandInsightsSheet';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
 import { hasSaveFolder, mimeOf, pickSaveFolder } from '@/lib/planRequest';
@@ -182,32 +182,38 @@ export function DownloadPanel() {
           <Text style={s.mapLabel}>Tap a parcel to select it</Text>
         </View>
       )}
-      <Sheet visible={open} onClose={close} bottom={0} backdrop={false} maxHeight="85%" zIndex={60} elevation={20} onHeight={setSheetH}
+      <Sheet visible={open} onClose={close} swipe bottom={0} backdrop={false} maxHeight="80%" zIndex={60} elevation={20} onHeight={setSheetH}
         style={s.sheet}>
-        {/* "Download" over the plot name, Change plot pill, dark round × */}
+        {/* "Download" over the plot name, Change plot pill, grey round ✕ (design) */}
         <View style={s.header}>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
             <Text style={s.kicker}>Download</Text>
             <Text style={s.title} numberOfLines={1}>{title}</Text>
           </View>
           {isLoggedIn && plot && !active && (
-            <Pressable onPress={changePlot} style={({ pressed }) => [s.change, pressed && { backgroundColor: '#f1f6fd' }]}>
+            <Pressable onPress={changePlot} style={({ pressed }) => [s.change, pressed && { backgroundColor: '#eef3fb' }]}>
               <Text style={s.changeText}>Change plot</Text>
             </Pressable>
           )}
-          <Pressable onPress={close} hitSlop={8} accessibilityLabel="Close" style={({ pressed }) => [s.close, pressed && { opacity: 0.85 }]}>
-            <X size={16} color="#fff" strokeWidth={2.6} />
+          <Pressable onPress={close} hitSlop={8} accessibilityLabel="Close" style={({ pressed }) => [s.close, pressed && { backgroundColor: '#e6e9ee' }]}>
+            <X size={14} color="#4a5260" strokeWidth={2.6} />
           </Pressable>
         </View>
 
-        <ScrollView contentContainerStyle={[s.body, { paddingBottom: 16 + insets.bottom }]} keyboardShouldPersistTaps="handled">
+        <ScrollView contentContainerStyle={[s.body, { paddingBottom: 12 + insets.bottom }]} keyboardShouldPersistTaps="handled">
           {!isLoggedIn ? (
-            <LoginGate text="Please login to download land data" items={['Plot report (PDF)', 'DP map (PDF)', 'Boundary (KML)']}
-              onLogin={() => { close(); events.openLogin.emit(); }} />
+            // design: one light blue strip with its own Log in button
+            <View style={s.loginStrip}>
+              <Text style={s.loginText}>Log in to download plot reports, DP maps and boundaries.</Text>
+              <Pressable onPress={() => { close(); events.openLogin.emit(); }} accessibilityRole="button"
+                style={({ pressed }) => [s.loginBtn, pressed && { opacity: 0.9 }]}>
+                <Text style={s.loginBtnText}>Log in</Text>
+              </Pressable>
+            </View>
           ) : !shownPlot ? (
             <>
               <View style={s.hint}>
-                <MousePointer2 size={15} color={BLUE} strokeWidth={2.2} />
+                <PointerIcon />
                 <Text style={s.hintText}>Tap a plot on the map to select it</Text>
               </View>
               {missed && <Text style={s.missed}>No plot found there. Zoom in until the red plot boundaries show, then tap inside one.</Text>}
@@ -217,86 +223,82 @@ export function DownloadPanel() {
               {/* Not on Pro: red banner above the files with its own Upgrade (design) */}
               {!pro && !active && (
                 <View style={s.proBanner}>
-                  <Lock size={13} color={PRO_RED} strokeWidth={2.4} />
+                  <LockIcon size={14} color={PRO_RED} />
                   <Text style={s.proBannerText} numberOfLines={2}>Downloads are part of the Pro plan</Text>
                   <Pressable onPress={upgrade} hitSlop={8} accessibilityRole="button" accessibilityLabel="Upgrade to Pro">
                     <Text style={s.proBannerLink}>Upgrade</Text>
                   </Pressable>
                 </View>
               )}
-              {cards.map((f) => {
-                const fj = active?.files[f.kind];
-                const on = active ? true : files.includes(f.kind);
-                const lit = on && (pro || !!active);
-                const doneFile = fj?.status === 'done' ? fj : null;
-                return (
-                  <Pressable key={f.kind} onPress={() => (active ? doneFile && openFile(doneFile) : toggleFile(f.kind))}
-                    style={[s.card, lit && s.cardOn, !pro && !active && { opacity: 0.55 }]}
-                    accessibilityRole={active ? 'button' : 'checkbox'} accessibilityState={{ checked: on }}>
-                    <View style={[s.check, lit && s.checkOn]}>{lit && <Check size={12} color="#fff" strokeWidth={3.4} />}</View>
-                    <View style={{ flex: 1 }}>
-                      <View style={s.cardTitleRow}>
-                        <Text style={s.cardTitle}>{f.title}</Text>
-                        <Text style={s.ext}>{f.ext}</Text>
+              <View style={{ gap: 6 }}>
+                {cards.map((f) => {
+                  const fj = active?.files[f.kind];
+                  const on = active ? true : files.includes(f.kind);
+                  const lit = on && (pro || !!active);
+                  const doneFile = fj?.status === 'done' ? fj : null;
+                  return (
+                    <Pressable key={f.kind} onPress={() => (active ? doneFile && openFile(doneFile) : toggleFile(f.kind))}
+                      style={[s.card, lit && s.cardOn, !pro && !active && { opacity: 0.55 }]}
+                      accessibilityRole={active ? 'button' : 'checkbox'} accessibilityState={{ checked: on }}>
+                      <View style={[s.check, lit && s.checkOn]}>{lit && <Check size={12} color="#fff" strokeWidth={3.4} />}</View>
+                      <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                        <View style={s.cardTitleRow}>
+                          <Text style={s.cardTitle}>{f.title}</Text>
+                          <Text style={s.ext}>{f.ext}</Text>
+                        </View>
+                        <Text style={s.cardDesc}>{f.desc}</Text>
                       </View>
-                      <Text style={s.cardDesc}>{f.desc}</Text>
-                    </View>
-                    {fj?.status === 'run' && (
-                      <View style={s.status}><ActivityIndicator size="small" color={BLUE} /><Text style={[s.statusText, { color: BLUE }]}>Generating</Text></View>
-                    )}
-                    {fj?.status === 'done' && (
-                      <View style={s.status}><Check size={14} color={GREEN} strokeWidth={3} /><Text style={[s.statusText, { color: GREEN }]}>Saved</Text></View>
-                    )}
-                    {fj?.status === 'fail' && (
-                      <View style={{ alignItems: 'flex-end', gap: 2 }}>
-                        <Text style={[s.statusText, { color: '#c01010' }]}>Failed</Text>
-                        <Pressable onPress={() => (fj.locked ? upgrade() : downloadJob.retry(f.kind))} hitSlop={8}>
-                          <Text style={s.retry}>{fj.locked ? 'Upgrade' : 'Retry'}</Text>
+                      {fj?.status === 'run' && (
+                        <View style={[s.status, { gap: 6 }]}><RingSpinner /><Text style={[s.statusText, { color: BLUE, fontFamily: fonts.bold }]}>Generating</Text></View>
+                      )}
+                      {fj?.status === 'done' && (
+                        <View style={s.status}><Check size={14} color={GREEN} strokeWidth={3} /><Text style={[s.statusText, { color: GREEN }]}>Saved</Text></View>
+                      )}
+                      {fj?.status === 'fail' && (
+                        // design: one red line "Failed · Retry" (a plan lock: Upgrade instead)
+                        <Pressable onPress={() => (fj.locked ? upgrade() : downloadJob.retry(f.kind))} hitSlop={8} accessibilityRole="button">
+                          <Text style={[s.statusText, { color: PRO_RED }]}>{fj.locked ? 'Failed · Upgrade' : 'Failed · Retry'}</Text>
                         </Pressable>
-                      </View>
-                    )}
+                      )}
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              {!active && (() => {
+                const live = pro && files.length > 0 && !asking;
+                const fg = live ? '#fff' : MUTED;
+                const label = !pro ? 'Upgrade to download'
+                  : asking ? 'Choose a folder…'
+                  : files.length ? `Download ${files.length} file${files.length > 1 ? 's' : ''}` : 'Pick at least one file';
+                return (
+                  <Pressable onPress={startDownload} disabled={pro && !live}
+                    style={({ pressed }) => [s.dlBtn, { backgroundColor: live ? BLUE : '#eef0f3' }, pressed && { opacity: 0.9 }]}>
+                    {pro ? <FileDownIcon color={fg} /> : <LockIcon size={15} color={fg} />}
+                    <Text style={[s.dlText, { color: fg }]}>{label}</Text>
                   </Pressable>
                 );
-              })}
+              })()}
 
-              {!active && (
-                <>
-                  {(() => {
-                    const live = pro && files.length > 0 && !asking;
-                    const fg = live ? '#fff' : '#9aa1ab';
-                    const label = !pro ? 'Upgrade to download'
-                      : asking ? 'Choose a folder…'
-                      : files.length ? `Download ${files.length} file${files.length > 1 ? 's' : ''}` : 'Pick at least one file';
-                    return (
-                      <Pressable onPress={startDownload} disabled={pro && !live}
-                        style={({ pressed }) => [s.dlBtn, { backgroundColor: live ? BLUE : '#eef0f3' }, pressed && { opacity: 0.9 }]}>
-                        {pro ? <Download size={16} color={fg} strokeWidth={2.4} /> : <Lock size={14} color={fg} strokeWidth={2.4} />}
-                        <Text style={[s.dlText, { color: fg }]}>{label}</Text>
-                      </Pressable>
-                    );
-                  })()}
-                </>
-              )}
-
-              {running && <Text style={s.foot}>You can close this — files keep generating</Text>}
+              {running && <Text style={[s.foot, { paddingVertical: 4 }]}>You can close this — files keep generating</Text>}
 
               {active && !running && (
-                <>
+                <View style={{ gap: 8 }}>
                   <Text style={s.foot}>{finishedText(active)}</Text>
                   <View style={s.actions}>
                     <Pressable onPress={() => mainFile && openFile(mainFile)} disabled={!mainFile}
-                      style={({ pressed }) => [s.action, s.actionLine, !mainFile && { opacity: 0.5 }, pressed && { backgroundColor: '#f5f6f8' }]}>
+                      style={({ pressed }) => [s.action, s.actionLine, !mainFile && { opacity: 0.5 }, pressed && { backgroundColor: '#eef3fb' }]}>
                       <Text style={s.actionLineText}>Open</Text>
                     </Pressable>
                     <Pressable onPress={() => mainFile && shareFile(mainFile)} disabled={!mainFile}
-                      style={({ pressed }) => [s.action, s.actionLine, !mainFile && { opacity: 0.5 }, pressed && { backgroundColor: '#f5f6f8' }]}>
+                      style={({ pressed }) => [s.action, s.actionLine, !mainFile && { opacity: 0.5 }, pressed && { backgroundColor: '#eef3fb' }]}>
                       <Text style={s.actionLineText}>Share</Text>
                     </Pressable>
                     <Pressable onPress={done} style={({ pressed }) => [s.action, { backgroundColor: BLUE }, pressed && { opacity: 0.9 }]}>
                       <Text style={s.actionDoneText}>Done</Text>
                     </Pressable>
                   </View>
-                </>
+                </View>
               )}
             </>
           )}
@@ -307,7 +309,44 @@ export function DownloadPanel() {
   );
 }
 
-/* "Select Dropdown" mode (off, user's choice 2026-12-01): District → Taluka → Village → Gut lists from
+// ── Design icons (PlotMitra Prototype v2 download sheet) ──
+/** "Tap a plot" cursor, 16, blue */
+function PointerIcon() {
+  return (
+    <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={BLUE} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z" /><Path d="M13 13l6 6" />
+    </Svg>
+  );
+}
+function LockIcon({ size, color }: { size: number; color: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+      <Rect x={4} y={11} width={16} height={10} rx={2} /><Path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </Svg>
+  );
+}
+/** Download button: a file with a down arrow, 15 */
+function FileDownIcon({ color }: { color: string }) {
+  return (
+    <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><Path d="M14 3v5h5" /><Path d="M12 11v6" /><Path d="m9 14 3 3 3-3" />
+    </Svg>
+  );
+}
+/** "Generating": a 14 ring, light blue with a blue top, one turn every 0.8 s */
+function RingSpinner() {
+  const [turn] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    const loop = Animated.loop(Animated.timing(turn, { toValue: 1, duration: 800, easing: Easing.linear, useNativeDriver: true }));
+    loop.start();
+    return () => loop.stop();
+  }, [turn]);
+  const rotate = turn.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] });
+  return <Animated.View style={[s.ring, { transform: [{ rotate }] }]} />;
+}
+
+/* "Select Dropdown"
+ mode (off, user's choice 2026-12-01): District → Taluka → Village → Gut lists from
    https://plotmitra.geopulsea.com/api/api/features/lookup. Its code from the old two-step panel is kept here.
   ── "Select Dropdown" mode (off): District → Taluka → Village → Gut lists from /features/lookup ──
   // Dropdown cascade
@@ -386,40 +425,45 @@ function Select({ label, value, options, onPick, disabled, loading }: {
 
 */
 
+// PlotMitra Prototype v2 download sheet: padding 10/12/12, parts 10 apart, cards 6 apart
 const s = StyleSheet.create({
-  sheet: { borderTopLeftRadius: 18, borderTopRightRadius: 18, borderTopWidth: 1, borderColor: '#eef0f3', backgroundColor: '#fff' },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 10 },
-  kicker: { fontSize: 11, color: MUTED, fontFamily: fonts.semibold },
-  title: { fontSize: 17, color: '#14181f', fontFamily: fonts.extrabold, marginTop: 1 },
-  change: { height: 32, paddingHorizontal: 14, borderRadius: 999, borderWidth: 1, borderColor: '#cfdcf0', justifyContent: 'center' },
-  changeText: { fontSize: 12.5, color: BLUE, fontFamily: fonts.bold },
-  close: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#4a5260', alignItems: 'center', justifyContent: 'center' },
-  body: { paddingHorizontal: 14, paddingTop: 2, gap: 8 },
-  hint: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 11, borderRadius: 10, backgroundColor: '#f1f6fd' },
-  hintText: { fontSize: 12.5, color: BLUE, fontFamily: fonts.semibold },
+  sheet: { borderTopLeftRadius: 20, borderTopRightRadius: 20, backgroundColor: '#fff' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingTop: 10 },
+  kicker: { fontSize: 12, color: MUTED, fontFamily: fonts.bold },
+  title: { fontSize: 16, color: '#14181f', fontFamily: fonts.extrabold },
+  change: { height: 30, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#fff', justifyContent: 'center' },
+  changeText: { fontSize: 12, color: BLUE, fontFamily: fonts.bold },
+  close: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#f1f3f6', alignItems: 'center', justifyContent: 'center' },
+  body: { paddingHorizontal: 12, paddingTop: 10, gap: 10 },
+  loginStrip: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, backgroundColor: '#eef3fb' },
+  loginText: { flex: 1, fontSize: 13, fontFamily: fonts.semibold, color: '#374151' },
+  loginBtn: { height: 44, paddingHorizontal: 14, borderRadius: 12, backgroundColor: BLUE, justifyContent: 'center' },
+  loginBtnText: { fontSize: 13, fontFamily: fonts.bold, color: '#fff' },
+  hint: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, backgroundColor: '#eef3fb' },
+  hintText: { flex: 1, fontSize: 13, color: BLUE, fontFamily: fonts.semibold },
   missed: { fontSize: 12, color: '#dc2626', fontFamily: fonts.semibold, textAlign: 'center' },
-  card: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#fff' },
-  cardOn: { borderColor: BLUE, backgroundColor: '#f5f8fd' },
-  check: { width: 18, height: 18, borderRadius: 4, borderWidth: 1.5, borderColor: '#b8c0cc', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  card: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, borderWidth: 1.5, borderColor: '#e6e9ee', backgroundColor: '#fff' },
+  cardOn: { borderColor: BLUE, backgroundColor: '#eef3fb' },
+  check: { width: 18, height: 18, borderRadius: 5, borderWidth: 1.5, borderColor: '#b8c0cc', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
   checkOn: { backgroundColor: BLUE, borderColor: BLUE },
   cardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  cardTitle: { fontSize: 13.5, color: '#14181f', fontFamily: fonts.bold },
-  ext: { fontSize: 9, color: MUTED, fontFamily: fonts.bold, backgroundColor: '#f1f3f6', paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4, overflow: 'hidden', letterSpacing: 0.3 },
-  cardDesc: { fontSize: 11.5, color: MUTED, fontFamily: fonts.regular, marginTop: 2 },
+  cardTitle: { fontSize: 13, color: '#14181f', fontFamily: fonts.extrabold },
+  ext: { fontSize: 10, color: MUTED, fontFamily: fonts.extrabold, backgroundColor: '#f1f3f6', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4, overflow: 'hidden' },
+  cardDesc: { fontSize: 12, color: MUTED, fontFamily: fonts.regular },
   status: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  statusText: { fontSize: 12, fontFamily: fonts.bold },
-  retry: { fontSize: 12, color: BLUE, fontFamily: fonts.bold, textDecorationLine: 'underline' },
-  proBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 10, backgroundColor: '#fdeaea' },
-  proBannerText: { flex: 1, fontSize: 12, fontFamily: fonts.bold, color: PRO_RED },
+  statusText: { fontSize: 12, fontFamily: fonts.extrabold },
+  ring: { width: 14, height: 14, borderRadius: 7, borderWidth: 2, borderColor: '#cfdcf0', borderTopColor: BLUE },
+  proBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 12, paddingRight: 10, paddingVertical: 8, borderRadius: 10, backgroundColor: '#fdf3f3' },
+  proBannerText: { flex: 1, fontSize: 12, fontFamily: fonts.semibold, color: '#7f1d1d' },
   proBannerLink: { fontSize: 12, fontFamily: fonts.extrabold, color: PRO_RED },
-  dlBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 46, borderRadius: 10, marginTop: 4 },
-  dlText: { fontSize: 14, fontFamily: fonts.bold },
-  foot: { fontSize: 12, color: MUTED, fontFamily: fonts.regular, textAlign: 'center', marginTop: 4 },
-  actions: { flexDirection: 'row', gap: 8, marginTop: 2 },
-  action: { flex: 1, height: 44, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  actionLine: { borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#fff' },
-  actionLineText: { fontSize: 13.5, color: '#14181f', fontFamily: fonts.semibold },
-  actionDoneText: { fontSize: 13.5, color: '#fff', fontFamily: fonts.bold },
+  dlBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 44, borderRadius: 12 },
+  dlText: { fontSize: 13, fontFamily: fonts.bold },
+  foot: { fontSize: 12, color: MUTED, fontFamily: fonts.semibold, textAlign: 'center' },
+  actions: { flexDirection: 'row', gap: 8 },
+  action: { flex: 1, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  actionLine: { borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#fff' },
+  actionLineText: { fontSize: 13, color: BLUE, fontFamily: fonts.bold },
+  actionDoneText: { fontSize: 13, color: '#fff', fontFamily: fonts.bold },
   // "Tap a parcel to select it" on the map (same style as the Measure tool's map label)
   mapLabelWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 59, elevation: 19 },
   mapLabel: {

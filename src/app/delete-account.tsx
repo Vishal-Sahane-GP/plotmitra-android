@@ -9,10 +9,10 @@ import {
   Text,
   View,
 } from 'react-native';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Path , Circle } from 'react-native-svg';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AlertTriangle, ArrowLeft, Check, CheckCircle2, ChevronLeft } from 'lucide-react-native';
+import { AlertTriangle, ArrowLeft, Check, ChevronLeft } from 'lucide-react-native';
 import { useAuth } from '@/auth/AuthContext';
 import { OtpInput, type OtpInputHandle } from '@/components/OtpInput';
 import { C, useBackClose } from '@/components/ui';
@@ -38,6 +38,8 @@ const FAILED = "Couldn't delete your account. Please try again.";
 const msg = (e: unknown, fallback: string) =>
   e instanceof ApiError && e.status < 500 && e.status !== 404 ? e.message : fallback;
 
+export { ErrorScreen as ErrorBoundary } from '@/components/ErrorScreen';
+
 export default function DeleteAccount() {
   const insets = useSafeAreaInsets();
   const { user, logout } = useAuth();
@@ -55,9 +57,8 @@ export default function DeleteAccount() {
   const mobile10 = (user?.mobile ?? '').replace(/\D/g, '').slice(-10);
   const shown = mobile10 ? `+91 ${mobile10.slice(0, 5)} ${mobile10.slice(5)}` : 'your mobile number';
   const shownPlain = mobile10 ? `+91${mobile10}` : 'your account';
-  const paidPlan = isPlanActive(user) && user?.expires_at
-    ? `${user.plan_name} plan (active until ${new Date(user.expires_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })})`
-    : null;
+  // Design: dark note under the card when a paid plan is active
+  const paidPlan = isPlanActive(user) && (user?.plan_name === 'Pro' || user?.plan_name === 'Basic') ? user.plan_name : null;
 
   // Only for the "Saved plots (n)" line on the warning
   useEffect(() => {
@@ -152,31 +153,55 @@ export default function DeleteAccount() {
     else close();
   };
 
+  // Account deleted (design): full white page, no header
+  if (step === 'done') {
+    return (
+      <View style={[styles.donePage, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 }]}>
+        <View style={styles.doneBody}>
+          <View style={styles.doneIcon}>
+            <Svg width={28} height={28} viewBox="0 0 24 24" fill="none" stroke="#16a34a" strokeWidth={2} strokeLinecap="round">
+              <Circle cx={12} cy={12} r={10} />
+              <Path d="m9 12 2 2 4-4" />
+            </Svg>
+          </View>
+          <Text style={styles.doneTitle}>Account deleted</Text>
+          <Text style={styles.doneText}>
+            Your profile, saved plots and history have been removed. You can sign up again anytime with your mobile number.
+          </Text>
+        </View>
+        <Pressable onPress={finish} style={({ pressed }) => [styles.doneBtn, pressed && { transform: [{ scale: 0.98 }] }]}>
+          <Text style={styles.doneBtnText}>Back to start</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
   return (
     <KeyboardAvoidingView behavior="padding" style={[styles.page, { paddingTop: insets.top + 12 }]}>
       <View style={styles.head}>
-        {step !== 'done' && (
-          <Pressable onPress={headerBack} disabled={loading} style={[styles.back, loading && { opacity: 0.4 }]} accessibilityLabel={step === 'otp' ? 'Back' : 'Cancel'}>
-            <ChevronLeft size={16} color={C.dark} />
-          </Pressable>
-        )}
+        <Pressable onPress={headerBack} disabled={loading} style={[styles.back, loading && { opacity: 0.4 }]} accessibilityLabel={step === 'otp' ? 'Back' : 'Cancel'}>
+          <ChevronLeft size={16} color={C.dark} />
+        </Pressable>
         <Text style={styles.headTitle}>Delete account</Text>
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled" bounces={false}>
-        {step !== 'done' && (
-          <View style={{ gap: 12 }}>
+        <View style={{ gap: 12 }}>
             <View style={styles.card}>
-              <View style={styles.warnIcon}><AlertTriangle size={20} color={RED} strokeWidth={2.2} /></View>
+              <View style={styles.warnIcon}><AlertTriangle size={22} color={RED} strokeWidth={2} /></View>
               <Text style={styles.cardTitle}>This can&apos;t be undone</Text>
               <Text style={styles.cardSub}>Deleting {shownPlain} permanently removes:</Text>
-              <View style={{ gap: 8, marginTop: 4 }}>
+              <View style={{ gap: 8 }}>
                 <Bullet text="Profile and mobile number" />
                 <Bullet text={savedCount != null ? `Saved plots (${savedCount})` : 'Saved plots'} />
                 <Bullet text="Report and download history" />
-                {paidPlan && <Bullet text={`Your ${paidPlan}`} />}
               </View>
             </View>
+            {paidPlan && (
+              <Text style={styles.planNote}>
+                <Text style={styles.planNoteStrong}>Your {paidPlan} plan ends immediately.</Text> Remaining days are not refunded.
+              </Text>
+            )}
 
             <Pressable
               onPress={() => setAgreed((v) => !v)}
@@ -185,39 +210,19 @@ export default function DeleteAccount() {
               accessibilityState={{ checked: agreed }}
             >
               <View style={[styles.checkbox, agreed && styles.checkboxOn]}>
-                {agreed && <Check size={14} color="#fff" strokeWidth={3} />}
+                {agreed && <Check size={12} color="#fff" strokeWidth={3.5} />}
               </View>
               <Text style={styles.checkLabel}>I understand my data will be deleted</Text>
             </Pressable>
             {step === 'warn' && !!error && <ErrorLine error={error} center />}
           </View>
-        )}
-
-        {step === 'done' && (
-          <View style={[styles.card, { alignItems: 'center', gap: 10 }]}>
-            <View style={[styles.doneIcon]}><CheckCircle2 size={28} color="#16a34a" strokeWidth={2} /></View>
-            <Text style={[styles.cardTitle, { textAlign: 'center' }]}>Account deleted</Text>
-            <Text style={[styles.body, { textAlign: 'center' }]}>
-              Your PlotMitra account has been deleted. You can sign up again anytime with your mobile number.
-            </Text>
-          </View>
-        )}
       </ScrollView>
 
       <View style={[styles.bottom, { paddingBottom: insets.bottom + 16 }]}>
-        {step !== 'done' && (
-          <>
-            <RedButton label="Continue" loading={loading && step === 'warn'} disabled={!agreed} faint onPress={sendOtp} />
-            <Pressable onPress={close} style={({ pressed }) => [styles.button, styles.keepBtn, pressed && { transform: [{ scale: 0.98 }] }]}>
-              <Text style={styles.keepText}>Keep my account</Text>
-            </Pressable>
-          </>
-        )}
-        {step === 'done' && (
-          <Pressable onPress={finish} style={({ pressed }) => [styles.button, { backgroundColor: C.dark }, pressed && { transform: [{ scale: 0.98 }] }]}>
-            <Text style={styles.buttonText}>OK</Text>
-          </Pressable>
-        )}
+        <RedButton label="Continue" loading={loading && step === 'warn'} disabled={!agreed} faint small onPress={sendOtp} />
+        <Pressable onPress={close} style={({ pressed }) => [styles.button, styles.keepBtn, pressed && { backgroundColor: '#f1f6fd' }]}>
+          <Text style={styles.keepText}>Keep my account</Text>
+        </Pressable>
       </View>
 
       {/* OTP popup over the warning (design): ← back, red boxes, Delete my account */}
@@ -230,8 +235,8 @@ export default function DeleteAccount() {
                 <ArrowLeft size={20} color="#6b7280" strokeWidth={2} />
               </Pressable>
               <View style={{ flex: 1, gap: 4 }}>
-                <Text style={styles.popupTitle}>Confirm deletion</Text>
-                <Text style={styles.popupSub}>Code sent to {shown}</Text>
+                <Text style={styles.popupTitle}>Confirm it&apos;s you</Text>
+                <Text style={styles.popupSub}>Sent to {shown}</Text>
               </View>
             </View>
             <OtpInput ref={otpRef} value={otp} onChange={(v) => { setOtp(v); setError(''); }} error={!!error} accent={RED} />
@@ -244,6 +249,9 @@ export default function DeleteAccount() {
                 <Text style={styles.link}>Resend OTP</Text>
               </Pressable>
             )}
+            <Pressable onPress={closeOtp} disabled={loading} hitSlop={8} style={[{ alignSelf: 'center' }, loading && { opacity: 0.4 }]}>
+              <Text style={styles.cancelText}>Cancel</Text>
+            </Pressable>
           </View>
         </KeyboardAvoidingView>
       </Modal>
@@ -273,7 +281,9 @@ function ErrorLine({ error, center }: { error: string; center?: boolean }) {
 }
 
 /** faint: 45% while disabled (design's Continue before the tick), else 55% */
-function RedButton({ label, loading, disabled, faint, onPress }: { label: string; loading: boolean; disabled?: boolean; faint?: boolean; onPress: () => void }) {
+function RedButton({ label, loading, disabled, faint, small, onPress }: {
+  label: string; loading: boolean; disabled?: boolean; faint?: boolean; small?: boolean; onPress: () => void;
+}) {
   const off = loading || disabled;
   return (
     <Pressable
@@ -282,7 +292,7 @@ function RedButton({ label, loading, disabled, faint, onPress }: { label: string
       android_ripple={{ color: 'rgba(255,255,255,0.3)' }}
       style={({ pressed }) => [styles.button, off && { opacity: faint && disabled ? 0.45 : 0.55 }, pressed && { transform: [{ scale: 0.98 }] }]}
     >
-      {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>{label}</Text>}
+      {loading ? <ActivityIndicator color="#fff" /> : <Text style={[styles.buttonText, small && { fontSize: 14 }]}>{label}</Text>}
     </Pressable>
   );
 }
@@ -293,32 +303,43 @@ const styles = StyleSheet.create({
   back: { width: 36, height: 36, borderRadius: 18, backgroundColor: C.chip, alignItems: 'center', justifyContent: 'center' },
   headTitle: { fontSize: 20, fontFamily: fonts.extrabold, color: C.dark },
   scroll: { flexGrow: 1, paddingHorizontal: 16, paddingBottom: 16 },
-  card: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 16 },
-  warnIcon: { width: 40, height: 40, borderRadius: 12, backgroundColor: '#fdecec', alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  cardTitle: { fontSize: 16, fontFamily: fonts.bold, color: C.dark },
-  cardSub: { marginTop: 6, fontSize: 12.5, lineHeight: 18, fontFamily: fonts.regular, color: C.faint },
+  card: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 16, padding: 16, gap: 12 },
+  warnIcon: { width: 44, height: 44, borderRadius: 14, backgroundColor: '#fdf3f3', alignItems: 'center', justifyContent: 'center' },
+  cardTitle: { fontSize: 16, fontFamily: fonts.extrabold, color: C.dark },
+  cardSub: { fontSize: 13, lineHeight: 19, fontFamily: fonts.regular, color: '#4a5260' },
+  planNote: {
+    borderRadius: 16, backgroundColor: '#14181f', paddingVertical: 14, paddingHorizontal: 16, overflow: 'hidden',
+    fontSize: 12, lineHeight: 17, color: '#cfd3da', fontFamily: fonts.regular,
+  },
+  planNoteStrong: { color: '#fff', fontFamily: fonts.bold },
   bulletRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: RED },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: RED },
   bulletText: { flex: 1, fontSize: 13, fontFamily: fonts.semibold, color: C.dark },
   checkCard: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
-  checkbox: { width: 20, height: 20, borderRadius: 4, borderWidth: 1.5, borderColor: '#9aa1ab', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
+  checkbox: { width: 18, height: 18, borderRadius: 4, borderWidth: 1.5, borderColor: '#9aa1ab', alignItems: 'center', justifyContent: 'center', backgroundColor: '#fff' },
   checkboxOn: { backgroundColor: RED, borderColor: RED },
   checkLabel: { flex: 1, fontSize: 13, fontFamily: fonts.semibold, color: C.dark },
-  doneIcon: { width: 56, height: 56, borderRadius: 28, backgroundColor: '#dcfce7', alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
-  body: { fontSize: 13.5, lineHeight: 20, fontFamily: fonts.regular, color: '#4b5563' },
-  bottom: { paddingHorizontal: 16, paddingTop: 8, gap: 10 },
+  donePage: { flex: 1, backgroundColor: '#fff', paddingHorizontal: 24 },
+  doneBody: { flex: 1, justifyContent: 'center', paddingBottom: '12%' },
+  doneIcon: { width: 56, height: 56, borderRadius: 16, backgroundColor: '#f0fdf4', alignItems: 'center', justifyContent: 'center' },
+  doneTitle: { marginTop: 24, fontSize: 28, lineHeight: 34, fontFamily: fonts.extrabold, color: C.dark },
+  doneText: { marginTop: 12, maxWidth: 300, fontSize: 16, lineHeight: 25, fontFamily: fonts.regular, color: '#4a5260' },
+  doneBtn: { height: 52, borderRadius: 12, backgroundColor: '#004aad', alignItems: 'center', justifyContent: 'center' },
+  doneBtnText: { color: '#fff', fontSize: 16, fontFamily: fonts.bold },
+  bottom: { paddingHorizontal: 16, paddingTop: 8, gap: 8 },
   errorRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   error: { flexShrink: 1, fontSize: 12, fontFamily: fonts.semibold, color: '#ef4444' },
   button: { height: 48, borderRadius: 12, backgroundColor: RED, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   buttonText: { color: '#fff', fontSize: 15, fontFamily: fonts.bold },
-  keepBtn: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.border },
-  keepText: { color: C.dark, fontSize: 14, fontFamily: fonts.bold },
+  keepBtn: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#cfdcf0' },
+  keepText: { color: '#004aad', fontSize: 14, fontFamily: fonts.bold },
+  cancelText: { fontSize: 14, fontFamily: fonts.semibold, color: '#6b7380' },
   muted: { fontSize: 13.5, fontFamily: fonts.regular, color: '#9ca3af', textAlign: 'center' },
   link: { fontSize: 13.5, fontFamily: fonts.semibold, color: '#0b4aa2' },
-  backdrop: { flex: 1, backgroundColor: 'rgba(10,6,22,0.55)', alignItems: 'center', justifyContent: 'center', padding: 24 },
-  popup: { width: '100%', maxWidth: 360, backgroundColor: '#fff', borderRadius: 16, padding: 24, gap: 16, elevation: 12 },
+  backdrop: { flex: 1, backgroundColor: 'rgba(10,6,22,0.85)', paddingTop: 100, paddingHorizontal: 16 },
+  popup: { width: '100%', backgroundColor: '#fff', borderRadius: 16, padding: 24, gap: 20, elevation: 12 },
   popupHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   popupBack: { width: 36, height: 36, marginLeft: -8, marginTop: -4, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
-  popupTitle: { fontSize: 18, fontFamily: fonts.extrabold, color: C.dark },
-  popupSub: { fontSize: 13, lineHeight: 19, fontFamily: fonts.regular, color: C.faint },
+  popupTitle: { fontSize: 20, fontFamily: fonts.semibold, color: C.dark },
+  popupSub: { fontSize: 14, lineHeight: 20, fontFamily: fonts.regular, color: C.faint },
 });

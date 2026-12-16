@@ -11,8 +11,10 @@ import { GovernsSheet } from './GovernsSheet';
  * (icon box, grey question, bold answer), "Pirangut Gram Panc…  Rural area" and a › that opens its own sheet.
  * Hidden when the plot was not looked up on the map (e.g. opened from a bookmark): see governanceOf.
  */
-export function GovernsCard({ parcel, open: openProp, onOpenChange }: {
+export function GovernsCard({ parcel, banner = false, open: openProp, onOpenChange }: {
   parcel: Parcel;
+  /** design2's first Land Insights row: one line tinted in the area type's colour (icon, name, ›), no icon box */
+  banner?: boolean;
   /** Controlled by the map screen when given (the plot card's chip opens it); otherwise the card's own state */
   open?: boolean; onOpenChange?: (open: boolean) => void;
 }) {
@@ -22,6 +24,18 @@ export function GovernsCard({ parcel, open: openProp, onOpenChange }: {
   const open = controlled ? !!openProp : ownOpen;
   const setOpen = controlled ? onOpenChange : setOwnOpen;
   if (!gov) return null;
+  const sheet = <GovernsSheet gov={gov} parcel={parcel} visible={open} onClose={() => setOpen(false)} />;
+  if (banner) return (
+    <>
+      <Pressable onPress={() => setOpen(true)} accessibilityRole="button" accessibilityLabel={`Who governs this land? ${gov.label}`}
+        style={({ pressed }) => [b.wrap, { backgroundColor: gov.bg }, pressed && { opacity: 0.8 }]}>
+        <Landmark size={18} color={gov.c} strokeWidth={2} />
+        <Text style={b.value} numberOfLines={1}>{gov.label}</Text>
+        <ChevronRight size={16} color={gov.c} strokeWidth={2.2} />
+      </Pressable>
+      {sheet}
+    </>
+  );
   return (
     <>
       <Pressable onPress={() => setOpen(true)} accessibilityRole="button" accessibilityLabel={`Who governs this land? ${gov.name}, ${gov.type}`}
@@ -36,12 +50,18 @@ export function GovernsCard({ parcel, open: openProp, onOpenChange }: {
         </View>
         <ChevronRight size={18} color="#9aa1ab" strokeWidth={2.2} />
       </Pressable>
-      <GovernsSheet gov={gov} parcel={parcel} visible={open} onClose={() => setOpen(false)} />
+      {sheet}
     </>
   );
 }
 
 const BLUE = '#004aad';
+
+// design2 row (dc-tpl 537): padding 9 12, radius 12, gap 8, no border; name 13 ExtraBold
+const b = StyleSheet.create({
+  wrap: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 12 },
+  value: { flex: 1, minWidth: 0, fontSize: 13, fontFamily: fonts.extrabold, color: '#14181f' },
+});
 
 // design.html's "Who governs this land?" card (same values as LandInsightsSheet's card styles)
 const s = StyleSheet.create({

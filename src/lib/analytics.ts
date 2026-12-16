@@ -55,7 +55,8 @@ class AnalyticsService {
 
   /** Start a visit. Called when a logged-in user opens the map, and after login. */
   startSession() {
-    this.starting ??= this.doStart().finally(() => { this.starting = null; });
+    // Best effort: a failure here (device info, locale) never reaches the caller
+    this.starting ??= this.doStart().catch(() => {}).finally(() => { this.starting = null; });
     return this.starting;
   }
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
-import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/auth/AuthContext';
@@ -136,8 +136,8 @@ export default function MapScreen() {
   }, [m]);
 
   // A tapped plot shows the plot card above the nav bar (design "User flow design request1"); Land Insights
-  // opens from its "Insights ›" button (user's choice, 2026-12-11). A gut from search or a bookmark still
-  // opens Land Insights straight away (openGut / selectBookmark). (Same render as the tap, no extra render.)
+  // opens from its "Insights ›" button (user's choice, 2026-12-11). A gut from search does the same (openGut);
+  // a bookmark still opens Land Insights straight away (selectBookmark). (Same render as the tap, no extra render.)
   // Plot card: logged in, a plot with a gut, nothing else open over the map
   const downloadOpen = m.tool === 'download';
   const peekAllowed = isLoggedIn && !pdf && !chat && !dpSheet && !account && !saved && !guide && m.tool === 'none';
@@ -177,7 +177,13 @@ export default function MapScreen() {
 
   // Land Insights "Check any land" (design2): Tap a plot closes the sheet with a hint; Draw an area opens
   // the Measure tool in Area mode, whose "Check this area" reopens Land Insights for the shape
-  const toast = useToast();
+  // Toast just above whatever is at the bottom (design toastBottom): the plot card, the report card,
+  // the Satellite card, else the nav bar (design 90 = 32 above the nav bar)
+  const toastBottom = peekOpen && peekH ? peekBottom + peekH + 12
+    : !reportIdle && !pdf ? navH + 10 + 170
+    : m.tool === 'satellite' ? insets.bottom + 190
+    : navH + 32;
+  const toast = useToast(toastBottom);
   const [checkArea, setCheckArea] = useState<CheckArea | null>(null);
   // The area belongs to this opening of the sheet: cleared when it closes (same render, no effect)
   const [wasPdf, setWasPdf] = useState(pdf);
@@ -331,7 +337,7 @@ export default function MapScreen() {
   };
 
   // Gut picked in the search: close the open tool and the village card, fly to the gut, then select the plot
-  // under its point with the same lookup as a tap (parcelAt) and open Land Insights for it.
+  // under its point with the same lookup as a tap (parcelAt), which shows the plot card for it.
   // Its tiles may still be loading when the camera arrives: tried for ~5 s. A map tap, a newer gut, leaving the
   // map screen or the app going to the background (the native map may be rebuilt) cancels.
   const gutReq = useRef(0);
@@ -341,8 +347,15 @@ export default function MapScreen() {
     return () => { off(); req.current++; };
   }, []);
   useEffect(() => { if (!m.mapReady) gutReq.current++; }, [m.mapReady]);
+  // "Finding Gut 260…" under the search bar while a searched gut is being found (it can take a few seconds)
+  const [finding, setFinding] = useState<{ id: number; text: string } | null>(null);
   const openGut = useCallback(async (g: GutResult): Promise<boolean | null> => {
     const id = ++gutReq.current;
+    setFinding({ id, text: `Finding Gut ${g.gut}…` });
+    try { return await findGut(g, id); } finally { setFinding((f) => (f?.id === id ? null : f)); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [m]);
+  const findGut = async (g: GutResult, id: number): Promise<boolean | null> => {
     m.setTool('none'); setLegend(false); setDpSheet(false);
     if (m.searchMarker && !m.searchMarker.pin) m.setSearchMarker(null);
     const lngLat: [number, number] = [g.lng, g.lat];
@@ -358,17 +371,17 @@ export default function MapScreen() {
         const point = await m.project(lngLat);
         const parcel = point ? await m.parcelAt(point, lngLat) : null;
         if (id !== gutReq.current) return null;
-        // As before the plot card: a searched gut opens Land Insights straight away (the design does too)
-        if (parcel?.gut) { m.setSelectedParcel(parcel); if (!chat) setPdf(true); return true; }
+        // A searched gut shows the plot card, like a tap (user's choice, 2026-12-16); "Insights ›" opens Land Insights
+        if (parcel?.gut) { setPdf(false); m.setSelectedParcel(parcel); return true; }
       }
       await wait(500);
     }
     return id === gutReq.current ? false : null;
-  }, [m, chat]);
+  };
 
   const activeTab: NavTab | null = pdf ? 'pdf' : dpSheet ? 'rasters' : downloadOpen ? 'download' : m.tool === 'slope' ? 'slope' : null;
   // plotmitrafront layout: search bar top-3 left-3 right-14 inside the safe area
-  const searchTop = insets.top + 12;
+  const searchTop = insets.top + 16; // design: 16 below the status bar
 
   // Terms acceptance (server: /users/consent). Logged-in users who never accepted get a card that
   // only Continue closes; new logins already accepted on the login screen.
@@ -424,8 +437,18 @@ export default function MapScreen() {
           onFocusBox={() => { setPdf(false); setDpSheet(false); setLegend(false); setSaved(false); }}
           // ✕ in the search bar also removes the searched place's card (not the Download panel's purple pin)
           onClear={() => { if (m.searchMarker && !m.searchMarker.pin) m.setSearchMarker(null); }}
-          onDropChange={setSearchDrop} />
+          onDropChange={setSearchDrop}
+          onToast={(msg) => toast.show(msg)} />
       </View>
+
+      {finding && (
+        <View pointerEvents="none" style={[s.findWrap, { top: searchTop + 56 }]}>
+          <View style={s.findPill} accessibilityRole="progressbar" accessibilityLabel={finding.text}>
+            <ActivityIndicator size="small" color="#fff" />
+            <Text style={s.findText}>{finding.text}</Text>
+          </View>
+        </View>
+      )}
 
       <MapControls top={insets.top} bottom={insets.bottom} hideZoom={searchDrop} onChat={openChat} onToolToggle={toggleTool} onSatellite={openSatellite}
         onLocated={() => setShowUser(true)} onBookmarks={openBookmarks} onBasemapOpen={setBasemapOpen} />
@@ -448,6 +471,7 @@ export default function MapScreen() {
       <DownloadPanel />
 
       <LandInsightsSheet visible={pdf} onClose={() => { setPdf(false); setGovOpen(false); m.setSelectedParcel(null); }} onHeight={setInsightsH}
+        onCloseKeepPlot={() => { setPdf(false); setGovOpen(false); }}
         governsOpen={govOpen} onGovernsOpen={setGovOpen}
         area={checkArea} onPickPlot={pickPlotForInsights} onDrawArea={drawAreaForInsights} onClearArea={() => setCheckArea(null)} />
       {toast.node}
@@ -483,6 +507,13 @@ const s = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#eef5fd' },
   statusStrip: { position: 'absolute', top: 0, left: 0, right: 0, backgroundColor: '#fff', zIndex: 46, elevation: 1 },
   search: { position: 'absolute', left: 12, right: 56, zIndex: 45 },
+  // "Finding Gut 260…": a dark pill under the search bar (like the map's other pills)
+  findWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 44, elevation: 10 },
+  findPill: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(20,24,31,0.82)',
+    paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16,
+  },
+  findText: { fontSize: 12, color: '#fff', fontFamily: fonts.bold },
   legendBtn: {
     position: 'absolute', left: 8, zIndex: 40, backgroundColor: '#fff', paddingHorizontal: 12, paddingVertical: 6,
     // No border (user's choice, 2026-12-11)

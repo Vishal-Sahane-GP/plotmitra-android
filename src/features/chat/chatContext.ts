@@ -5,11 +5,22 @@ import type { Parcel } from '@/lib/types';
 const OWNER_BASE = 'https://plotmitra.geopulsea.com/api';
 const API_BASE = 'https://plotmitra.geopulsea.com/api/api';
 
+/** A slow lookup gives up (that part of the context is left out) instead of holding up the question */
+const LOOKUP_TIMEOUT_MS = 15_000;
+
 const get = async (url: string, init: RequestInit = {}) => {
   const token = await getValidAccessToken();
-  const res = await fetch(url, { ...init, headers: { ...(init.headers as object), Authorization: `Bearer ${token}` } });
-  if (!res.ok) throw new Error(String(res.status));
-  return res.json();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), LOOKUP_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, {
+      ...init, signal: ctrl.signal, headers: { ...(init.headers as object), Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) throw new Error(String(res.status));
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
 };
 const sqm = (u?: string) => (u && u.includes('चौ') ? 'per sq.m' : u || 'per sq.m');
 

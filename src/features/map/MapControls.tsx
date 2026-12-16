@@ -1,30 +1,29 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { useEffect, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Animated, Easing, Pressable, StyleSheet, Text, View, useWindowDimensions, type GestureResponderEvent, type StyleProp, type ViewStyle } from 'react-native';
 import * as Location from 'expo-location';
-import { Bookmark, History, Minus, Plus, RulerDimensionLine } from 'lucide-react-native';
-import Svg, { Circle, Line, Path } from 'react-native-svg';
-import { useAuth } from '@/auth/AuthContext';
+import { History, Minus, Plus } from 'lucide-react-native';
+import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { fonts } from '@/lib/fonts';
 import { useMapState, type Tool } from '@/map/MapContext';
-import { NAV_H } from '@/features/map/NavBar';
 
 // Map buttons laid out exactly like the Play Store app (plotmitrafront `version1`, MobileInterface.jsx +
 // MeasureTool.jsx + MapLibre's controls). Positions are measured from the top / bottom of the safe area,
 // as the web app's page starts below the status bar and ends above the gesture bar.
 const POS = {
-  basemap: 68,   // top-17
-  measure: 115,  // 7.2rem
-  satellite: 160, // 10rem (the web's Elevation profile button slot)
-  bookmark: 208, // 13rem
+  // Design: My location at +16, then a button every 50px
+  basemap: 66,
+  measure: 116,
+  satellite: 166,
+  bookmark: 216,
   chat: 144,     // bottom 9rem
-  zoom: 84,      // top left, 24px below the 48px search bar (which starts 12px from the top) (user's choice, 2026-12-11)
+  zoom: 66,      // design: top left, level with the Base map button
 };
 
 /** The Land Assistant chat button stays in the code but is not shown */
 const SHOW_CHAT = false;
 
 /** Brand blue: side-button ring and active fill */
-const FAB_BLUE = '#0b4aa2';
+const FAB_BLUE = '#004aad';
 
 /** Where a long-pressed button is on screen (its left edge and vertical middle), for its name label */
 type Tip = { label: string; x: number; y: number };
@@ -47,7 +46,7 @@ function Fab({ top, bottom, onPress, active, label, children, style, onTip }: {
 }) {
   return (
     <Pressable onPress={onPress} onLongPress={tipOnLongPress(label, 42, onTip)} delayLongPress={400} accessibilityLabel={label}
-      style={({ pressed }) => [s.fab, top != null && { top }, bottom != null && { bottom }, active && { backgroundColor: FAB_BLUE }, pressed && { transform: [{ scale: 0.9 }] }, style]}>
+      style={[s.fab, top != null && { top }, bottom != null && { bottom }, active && { backgroundColor: FAB_BLUE }, style]}>
       {/* Icon ignores touches, so the touch offset is always from the button's corner */}
       <View pointerEvents="none">{children}</View>
     </Pressable>
@@ -68,10 +67,10 @@ export function MapControls({ top, bottom, hideZoom, onChat, onToolToggle, onSat
   onBasemapOpen?: (open: boolean) => void;
 }) {
   const m = useMapState();
-  const { isLoggedIn } = useAuth();
   const [basemapOpen, setBasemapOpen] = useState(false);
   useEffect(() => { onBasemapOpen?.(basemapOpen); }, [basemapOpen, onBasemapOpen]);
-  const showDpControls = m.atPlotZoom && (m.dpVisible || m.visibility.rp);
+  // design: the opacity slider and Compare from zoom 14 (showOpSlider)
+  const showDpControls = m.atDpZoom && (m.dpVisible || m.visibility.rp);
   const { width: winW } = useWindowDimensions();
 
   // Long-press name label (dark pill left of the button), gone after 1.5 s
@@ -82,25 +81,22 @@ export function MapControls({ top, bottom, hideZoom, onChat, onToolToggle, onSat
     return () => clearTimeout(t);
   }, [tip]);
 
-  // "For Satellite Image 👉" — once, the first time a logged-in user reaches plot zoom (2s)
-  const [satTip, setSatTip] = useState(false);
-  const satTipShown = useRef(false);
-  useEffect(() => {
-    if (!isLoggedIn || !m.atPlotZoom || satTipShown.current) return;
-    satTipShown.current = true;
-    setSatTip(true);
-    const t = setTimeout(() => setSatTip(false), 2000);
-    return () => clearTimeout(t);
-  }, [isLoggedIn, m.atPlotZoom]);
-
   // MapLibre GeolocateControl (top-right): jumps to the position, zoom capped at 8 (fitBoundsOptions.maxZoom)
+  // While the GPS fix is found (it can take a few seconds) the button shows a spinner and ignores taps
+  const [locating, setLocating] = useState(false);
   const locate = async () => {
-    const { status } = await Location.requestForegroundPermissionsAsync();
-    if (status !== 'granted') return;
-    onLocated();
-    const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).catch(() => null)
-      ?? await Location.getLastKnownPositionAsync();
-    if (pos) m.flyTo([pos.coords.longitude, pos.coords.latitude], 8, 0);
+    if (locating) return;
+    setLocating(true);
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') return;
+      onLocated();
+      const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.High }).catch(() => null)
+        ?? await Location.getLastKnownPositionAsync().catch(() => null);
+      if (pos) m.flyTo([pos.coords.longitude, pos.coords.latitude], 8, 0);
+    } finally {
+      setLocating(false);
+    }
   };
 
   const zoomBy = (d: number) => {
@@ -110,16 +106,15 @@ export function MapControls({ top, bottom, hideZoom, onChat, onToolToggle, onSat
 
   return (
     <>
-      {/* Geolocate — square control at the top right, beside the search bar */}
-      <Pressable onPress={locate} onLongPress={tipOnLongPress('My location', 44, setTip)} delayLongPress={400} accessibilityLabel="My location"
-        style={({ pressed }) => [s.ctrl, s.geolocate, { top: top + 16 }, pressed && { backgroundColor: '#f2f2f2' }]}>
-        <View pointerEvents="none">
-          <Svg width={26} height={26} viewBox="0 0 20 20">
-            <Path fill="#333" d="M10 4C9 4 9 5 9 5v.1A5 5 0 0 0 5.1 9H5s-1 0-1 1 1 1 1 1h.1A5 5 0 0 0 9 14.9v.1s0 1 1 1 1-1 1-1v-.1a5 5 0 0 0 3.9-3.9h.1s1 0 1-1-1-1-1-1h-.1A5 5 0 0 0 11 5.1V5s0-1-1-1m0 2.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 1 1 0-7" />
-            <Circle cx={10} cy={10} r={2} fill="#333" />
+      {/* My location — round button like the others, at the top right beside the search bar (design) */}
+      <Fab top={top + 16} onPress={locate} label="My location" onTip={setTip}>
+          {locating ? <ActivityIndicator size="small" color="#004aad" accessibilityLabel="Finding your location" /> : (
+          <Svg width={24} height={24} viewBox="0 0 20 20">
+            <Path fill="#4a5260" d="M10 4C9 4 9 5 9 5v.1A5 5 0 0 0 5.1 9H5s-1 0-1 1 1 1 1 1h.1A5 5 0 0 0 9 14.9v.1s0 1 1 1 1-1 1-1v-.1a5 5 0 0 0 3.9-3.9h.1s1 0 1-1-1-1-1-1h-.1A5 5 0 0 0 11 5.1V5s0-1-1-1m0 2.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 1 1 0-7" />
+            <Circle cx={10} cy={10} r={2} fill="#4a5260" />
           </Svg>
-        </View>
-      </Pressable>
+          )}
+      </Fab>
 
       <Fab top={top + POS.basemap} onPress={() => setBasemapOpen(!basemapOpen)} active={basemapOpen} label="Base map" onTip={setTip}>
         <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
@@ -129,7 +124,7 @@ export function MapControls({ top, bottom, hideZoom, onChat, onToolToggle, onSat
       </Fab>
 
       <Fab top={top + POS.measure} onPress={() => onToolToggle('measure')} active={m.tool === 'measure'} label="Measure distance & area" onTip={setTip}>
-        <RulerDimensionLine size={16} color={stroke(m.tool === 'measure')} strokeWidth={2} />
+        <MeasureIcon color={stroke(m.tool === 'measure')} />
       </Fab>
 
       {/* Satellite history (was the nav bar's Satellite tab; took the Elevation profile button's place) */}
@@ -138,20 +133,22 @@ export function MapControls({ top, bottom, hideZoom, onChat, onToolToggle, onSat
       </Fab>
 
       <Fab top={top + POS.bookmark} onPress={onBookmarks} label="Saved plots" onTip={setTip}>
-        <Bookmark size={20} color={stroke()} strokeWidth={2} />
+        <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+          <Path d="M5 5a2 2 0 012-2h10a2 2 0 012 2v16l-7-3.5L5 21V5z" stroke={stroke()} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+        </Svg>
       </Fab>
 
-      {/* Opacity bar + Compare: centred between the Bookmark button and the nav bar (user's choice, 2026-12-11) */}
+      {/* Opacity bar + Compare (design1): the bar 8 under the Bookmark button, Compare 10 under the bar */}
       {showDpControls && (
-        <View pointerEvents="box-none" style={[s.dpColumn, { top: top + POS.bookmark + 42, bottom: bottom + NAV_H }]}>
+        <View pointerEvents="box-none" style={[s.dpColumn, { top: top + POS.bookmark + 42 + 8 }]}>
           <OpacitySlider />
-          {/* Design: thin grey ring (not blue) while off; brand blue when on */}
+          {/* Design: blue ring like the other buttons; filled blue when on */}
           <Fab onPress={() => onToolToggle('compare')} active={m.tool === 'compare'} label="Compare DP vs map" onTip={setTip}
-            style={[s.fabInColumn, m.tool === 'compare' ? undefined : s.fabGrey]}>
+            style={s.fabInColumn}>
             <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
               <Path d="M7 16l-4-4 4-4" stroke={stroke(m.tool === 'compare')} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
               <Path d="M17 8l4 4-4 4" stroke={stroke(m.tool === 'compare')} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-              <Line x1="3" y1="12" x2="21" y2="12" stroke={m.tool === 'compare' ? 'rgba(255,255,255,0.7)' : '#4a5260'} strokeWidth={2} strokeDasharray="3 2.5" strokeLinecap="round" />
+              <Line x1="3" y1="12" x2="21" y2="12" stroke={stroke(m.tool === 'compare')} strokeWidth={2} strokeDasharray="3 2.5" strokeLinecap="round" />
             </Svg>
           </Fab>
         </View>
@@ -168,17 +165,16 @@ export function MapControls({ top, bottom, hideZoom, onChat, onToolToggle, onSat
           Hidden while search results show. (The Satellite card is at the bottom now, so they no longer move.) */}
       {!hideZoom && (
       <View style={[s.zoom, { top: top + POS.zoom }]}>
-        <Pressable onPress={() => zoomBy(1)} accessibilityLabel="Zoom in" style={({ pressed }) => [s.zoomBtn, pressed && s.zoomPressed]}>
-          <Plus size={20} color="#333" strokeWidth={2.5} />
+        <Pressable onPress={() => zoomBy(1)} accessibilityLabel="Zoom in" style={s.zoomBtn}>
+          <Plus size={20} color="#4a5260" strokeWidth={2} />
         </Pressable>
         <View style={s.zoomDivider} />
-        <Pressable onPress={() => zoomBy(-1)} accessibilityLabel="Zoom out" style={({ pressed }) => [s.zoomBtn, pressed && s.zoomPressed]}>
-          <Minus size={20} color="#333" strokeWidth={2.5} />
+        <Pressable onPress={() => zoomBy(-1)} accessibilityLabel="Zoom out" style={s.zoomBtn}>
+          <Minus size={20} color="#4a5260" strokeWidth={2} />
         </Pressable>
       </View>
       )}
 
-      {satTip && !basemapOpen && <SatelliteTip top={top + 72} />}
 
       {/* Long-pressed button's name, to its left */}
       {tip && (
@@ -212,6 +208,20 @@ export function MapControls({ top, bottom, hideZoom, onChat, onToolToggle, onSat
   );
 }
 
+/** Design's measure icon: ruler with a double arrow above it */
+function MeasureIcon({ color }: { color: string }) {
+  const p = { stroke: color, strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' } as const;
+  return (
+    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+      <Path d="M3 5v6M21 5v6" {...p} />
+      <Path d="M3 8h18" {...p} />
+      <Path d="m6 6-3 2 3 2M18 6l3 2-3 2" {...p} />
+      <Rect x={3} y={14} width={18} height={6} rx={1} {...p} />
+      <Path d="M7 14v2.5M11 14v3.5M15 14v2.5M19 14v1.5" {...p} />
+    </Svg>
+  );
+}
+
 /** Chat bubble with three typing dots bouncing in turn */
 function ChatIcon() {
   const [dots] = useState(() => [0, 1, 2].map(() => new Animated.Value(0)));
@@ -238,21 +248,6 @@ function ChatIcon() {
           transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -1.25] }) }],
         }]} />
       ))}
-    </View>
-  );
-}
-
-function SatelliteTip({ top }: { top: number }) {
-  const [t] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    const loop = Animated.loop(Animated.timing(t, { toValue: 1, duration: 900, easing: Easing.inOut(Easing.ease), useNativeDriver: true }));
-    loop.start();
-    return () => loop.stop();
-  }, [t]);
-  return (
-    <View pointerEvents="none" style={[s.satTip, { top }]}>
-      <Text style={s.satTipText}>For Satellite Image</Text>
-      <Animated.Text style={{ fontSize: 13, transform: [{ translateX: t.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 6, 0] }) }] }}>👉</Animated.Text>
     </View>
   );
 }
@@ -289,76 +284,62 @@ function OpacitySlider() {
 
 const s = StyleSheet.create({
   fab: {
-    position: 'absolute', right: 8, zIndex: 40, width: 42, height: 42, borderRadius: 21, overflow: 'hidden',
-    backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', elevation: 8,
+    position: 'absolute', right: 8, zIndex: 40, width: 42, height: 42, borderRadius: 21,
+    backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center',
     borderWidth: 1.5, borderColor: FAB_BLUE,
-    shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 12, shadowOffset: { width: 0, height: 10 },
+    // Design: box-shadow 0 6px 12px rgba(0,0,0,.2)
+    boxShadow: '0px 6px 12px rgba(0,0,0,0.2)',
   },
   dot: { position: 'absolute', top: 12 * (20 / 24) - 1, width: 2, height: 2, borderRadius: 1, backgroundColor: '#374151' },
-  // MapLibre control group look: white, 8px corners, 2px faint outline
-  ctrl: {
-    position: 'absolute', right: 10, zIndex: 40, backgroundColor: '#fff', borderRadius: 8,
-    borderWidth: 2, borderColor: 'rgba(0,0,0,0.1)', overflow: 'hidden',
-  },
-  geolocate: { width: 42, height: 44, alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: FAB_BLUE },
   zoom: {
-    position: 'absolute', left: 12, zIndex: 40, width: 36 + 4, backgroundColor: '#fff', borderRadius: 8,
-    // No border; same soft shadow as the Legend button (user's choice, 2026-12-11)
-    overflow: 'hidden', elevation: 6,
-    shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 8, shadowOffset: { width: 0, height: 4 },
+    // Design: 42 wide round capsule, blue ring and shadow like the side buttons
+    position: 'absolute', left: 12, zIndex: 40, width: 42, backgroundColor: '#fff', borderRadius: 21,
+    borderWidth: 1.5, borderColor: FAB_BLUE, overflow: 'hidden',
+    boxShadow: '0px 6px 12px rgba(0,0,0,0.2)',
   },
-  zoomBtn: { height: 36, alignItems: 'center', justifyContent: 'center' },
-  zoomPressed: { backgroundColor: '#f2f2f2' },
-  zoomDivider: { height: 1, backgroundColor: '#ddd' },
-  satTip: {
-    position: 'absolute', right: 52, zIndex: 50, flexDirection: 'row', alignItems: 'center', gap: 8,
-    backgroundColor: '#fff', borderRadius: 12, paddingVertical: 4, paddingLeft: 16, paddingRight: 12,
-    borderWidth: 1, borderColor: '#bfdbfe', elevation: 10,
-  },
-  satTipText: { fontSize: 11, fontFamily: fonts.bold, color: '#1d4ed8' },
+  zoomBtn: { height: 42, alignItems: 'center', justifyContent: 'center' },
+  // Design: 1px #e6e9ee line, 8px in from each side
+  zoomDivider: { height: 1, marginHorizontal: 8, backgroundColor: '#e6e9ee' },
   // Long-press name label (design: dark pill, white bold text)
   tip: {
-    position: 'absolute', zIndex: 60, elevation: 14, height: 26, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 6,
-    backgroundColor: '#1f2329', shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 6, shadowOffset: { width: 0, height: 2 },
+    position: 'absolute', zIndex: 60, height: 26, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 8,
+    backgroundColor: '#14181f', boxShadow: '0px 2px 6px rgba(0,0,0,0.25)',
   },
   tipText: { fontSize: 12, fontFamily: fonts.bold, color: '#fff' },
   basemap: {
     position: 'absolute', right: 54, zIndex: 50, backgroundColor: '#fff', borderRadius: 12, padding: 8, gap: 6,
-    minWidth: 130, elevation: 10, borderWidth: 1, borderColor: 'rgba(0,0,0,0.08)',
+    minWidth: 130, borderWidth: 1, borderColor: 'rgba(0,0,0,0.08)', boxShadow: '0px 10px 20px rgba(0,0,0,0.2)',
   },
   tail: {
     position: 'absolute', top: 12, right: -7, width: 0, height: 0,
     borderTopWidth: 7, borderBottomWidth: 7, borderLeftWidth: 7,
     borderTopColor: 'transparent', borderBottomColor: 'transparent', borderLeftColor: '#fff',
   },
-  basemapTitle: { fontSize: 10, fontFamily: fonts.bold, color: '#9aa1ab', textTransform: 'uppercase', letterSpacing: 0.5, paddingHorizontal: 4, paddingBottom: 2 },
-  option: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#fff' },
-  optionOn: { borderColor: FAB_BLUE, backgroundColor: '#f1f6fd' },
-  optionText: { fontSize: 13, fontFamily: fonts.semibold, color: '#4a5260' },
-  radio: { width: 12, height: 12, borderRadius: 6, borderWidth: 1.5, borderColor: '#4a5260', backgroundColor: '#fff' },
+  basemapTitle: { fontSize: 10, fontFamily: fonts.bold, color: '#9aa1ab', textTransform: 'uppercase', letterSpacing: 0.25, paddingHorizontal: 4, paddingBottom: 2 },
+  option: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8, borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#fff' },
+  optionOn: { borderColor: FAB_BLUE, backgroundColor: '#eef3fb' },
+  optionText: { fontSize: 12, fontFamily: fonts.semibold, color: '#4a5260' },
+  radio: { width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: '#4a5260', backgroundColor: '#fff' },
   radioOn: { borderColor: FAB_BLUE, backgroundColor: FAB_BLUE },
-  fabGrey: { borderWidth: 1, borderColor: '#e6e9ee' },
   // Column lined up with the 42px side buttons; centres the opacity bar + Compare vertically, 12px apart
-  dpColumn: {
-    position: 'absolute', right: 8, zIndex: 40, width: 42, alignItems: 'center', justifyContent: 'center', gap: 12,
-    // Lifts the centred pair ~40px above the true middle (user's choice, 2026-12-11)
-    paddingBottom: 80,
-  },
+  // design1: 42 wide at right 8, so the 32 bar sits 13 from the edge; Compare 10 below it
+  dpColumn: { position: 'absolute', right: 8, zIndex: 40, width: 42, alignItems: 'center', gap: 10 },
   fabInColumn: { position: 'relative', right: 0 },
   // 32 wide, centred under the 42px buttons
   slider: {
     width: 32, alignItems: 'center', gap: 4,
     paddingTop: 8, paddingBottom: 6, borderRadius: 16, backgroundColor: '#fff',
-    borderWidth: 1, borderColor: '#e6e9ee', elevation: 6,
-    shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 8, shadowOffset: { width: 0, height: 4 },
+    borderWidth: 1, borderColor: '#e6e9ee',
+    boxShadow: '0px 4px 8px rgba(0,0,0,0.18)',
   },
   // Design: #004aad number / fill / knob ring, #e6e9ee track
-  sliderValue: { fontSize: 10, fontFamily: fonts.extrabold, color: '#004aad', includeFontPadding: false },
+  sliderValue: { fontSize: 10, lineHeight: 12, fontFamily: fonts.extrabold, color: '#004aad', includeFontPadding: false },
   track: { height: TRACK_H, width: 32, alignItems: 'center' },
   rail: { position: 'absolute', top: KNOB / 2, bottom: KNOB / 2, width: 4, borderRadius: 2, backgroundColor: '#e6e9ee' },
   fill: { position: 'absolute', bottom: 0, width: 4, borderRadius: 2, backgroundColor: '#004aad' },
   knob: {
     position: 'absolute', width: KNOB, height: KNOB, borderRadius: KNOB / 2, backgroundColor: '#fff',
-    borderWidth: 2.5, borderColor: '#004aad', elevation: 2,
+    borderWidth: 2.5, borderColor: '#004aad',
+    boxShadow: '0px 1px 3px rgba(0,0,0,0.25)',
   },
 });

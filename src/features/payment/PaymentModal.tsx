@@ -1,16 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
-import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Crown } from 'lucide-react-native';
+import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
+import { X } from 'lucide-react-native';
+import { usePresence, useSheetSwipe } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
 import { api, ApiError, authApi } from '@/lib/api';
 import { onPaymentConfirmed, savePendingPayment, verifyPayment, type PaymentProof } from '@/lib/pendingPayment';
 import { loadMobile } from '@/lib/storage';
-import { isPlanActive, PLANS, type Plan } from '@/lib/plans';
+import { BASIC_EXTRA, FREE_FEATURES, isPlanActive, PLANS, PRO_EXTRA, type Plan } from '@/lib/plans';
 import { useAuth } from '@/auth/AuthContext';
 import type { PlanPick } from '@/lib/events';
 import { RazorpayCheckout, type RazorpayOptions } from './RazorpayCheckout';
 
-// plotmitrafront PaymentModal.jsx + ProPlanCard.jsx
+// plotmitrafront PaymentModal.jsx + ProPlanCard.jsx; look: PlotMitra Prototype v2 (design1) — a bottom sheet
+
+// design pmRise: 0.36 s rise; closing slides down in 0.25 s
+const PRESENCE = { outDuration: 250, inEasing: Easing.bezier(0.2, 0.8, 0.2, 1), outEasing: Easing.bezier(0.4, 0, 1, 1) };
+const RANK: Record<Plan['name'], number> = { Free: 0, Basic: 1, Pro: 2 };
 
 type Order = { key_id: string; amount: number; currency: string; order_id: string };
 const UNCONFIRMED_MSG = "Your payment was received but we couldn't confirm it yet. Tap Try again.";
@@ -60,10 +67,11 @@ export function PaymentModal({ visible, initialPlan = 'pro', onClose, onPaid }: 
     if (visible) { setSelected(pickOf(cycle)); setError(unconfirmed ? UNCONFIRMED_MSG : null); setSuccess(false); setBought(null); setLoading(false); }
   }
 
-  // Shown in this order: Pro, Basic, Free
+  // Shown in this order: Pro, Basic, Free. The user's plan and those below it can't be picked (design: RANK)
   const ORDER = { Pro: 0, Basic: 1, Free: 2 } as const;
+  const myRank = active && (user?.plan_name === 'Basic' || user?.plan_name === 'Pro') ? RANK[user.plan_name] : 0;
   const plans = [...PLANS[cycle]].sort((a, b) => ORDER[a.name] - ORDER[b.name]).map((p) =>
-    p.name === 'Free' || (user?.plan_name === 'Basic' && p.name === 'Basic') ? { ...p, disabled: true } : p);
+    RANK[p.name] <= myRank ? { ...p, disabled: true } : p);
 
   const pay = async () => {
     const plan = selected;
@@ -149,186 +157,229 @@ export function PaymentModal({ visible, initialPlan = 'pro', onClose, onPaid }: 
 
   // Backdrop tap / Android back: not while paying, nor while a payment waits for confirmation
   const close = () => { if ((!loading && !unconfirmed) || success) onClose(); };
+  // ✕ and a swipe down: also while a payment waits (its proof is saved and sent again later)
+  const closeNow = unconfirmed && !loading ? onClose : close;
   const showActive = (active && user?.plan_name === 'Pro') || success;
   const shownPlan = bought?.name ?? user?.plan_name;
   // After paying, the saved date belongs to the old plan until the server sends the new one
   const shownExpiry = !bought || (active && user?.plan_name === bought.name) ? user?.expires_at : null;
   const activeFeatures = PLANS.monthly.find((p) => p.name === (shownPlan === 'Basic' ? 'Basic' : 'Pro'))?.features ?? [];
 
+  // Bottom sheet: rises from below, slides down on close; swipe down closes, up fills the screen
+  const insets = useSafeAreaInsets();
+  const { mounted, anim } = usePresence(visible, 360, PRESENCE);
+  const { height: windowH } = useWindowDimensions();
+  const sw = useSheetSwipe({ enabled: !loading, active: visible, onClose: closeNow, fullHeight: windowH });
+  const [sheetH, setSheetH] = useState(0);
+  const rise = anim.interpolate({ inputRange: [0, 1], outputRange: [sw.full ? windowH : sheetH || 900, 0] });
+  const title = active || success ? 'Your Plan' : 'Choose Your Plan';
+  const sub = active || success ? 'Your subscription is active' : 'Unlock the full power of PlotMitra';
+
   return (
     <>
-      <Modal visible={visible && !checkout} transparent animationType="fade" onRequestClose={close}>
-        <View style={s.backdrop}>
-          <Pressable style={StyleSheet.absoluteFill} onPress={close} />
-          <View style={s.card}>
-            {/* Header */}
+      <Modal visible={mounted && !checkout} transparent animationType="none" statusBarTranslucent onRequestClose={close}>
+        <View style={s.root}>
+          <Animated.View style={[StyleSheet.absoluteFill, s.backdrop, { opacity: anim }]}>
+            <Pressable style={StyleSheet.absoluteFill} onPress={close} accessibilityLabel="Close" />
+          </Animated.View>
+          {/* Outer: moves (rise, the finger's pull; native driver). Inner: the sheet, sized by a swipe (JS driver) */}
+          <Animated.View pointerEvents="box-none" style={[s.slot, { transform: [{ translateY: Animated.add(rise, sw.drag) }] }]}>
+          <Animated.View accessibilityViewIsModal accessibilityLabel={title} {...sw.panHandlers}
+            onLayout={(e) => { if (sw.sizing || sw.full) return; setSheetH(e.nativeEvent.layout.height); sw.setHeight(e.nativeEvent.layout.height); }}
+            style={[s.sheet, sw.sizeStyle({ radius: 20, padTop: 10, topInset: insets.top })]}>
+            <View style={s.handleWrap}><View style={s.handle} /></View>
+            {/* Header: red crown tile, title over the line under it, round ✕ */}
             <View style={s.header}>
-              <SwingingCrown />
-              <Text style={s.title}>{active || success ? 'Your Plan' : 'Choose Your Plan'}</Text>
-              <Text style={s.sub}>{active || success ? 'Your subscription is active' : 'Unlock the full power of PlotMitra'}</Text>
+              <View style={s.crownBox}><CrownIcon color="#fff" size={20} /></View>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={s.title}>{title}</Text>
+                <Text style={s.sub}>{sub}</Text>
+              </View>
+              <Pressable onPress={closeNow} hitSlop={8} accessibilityLabel="Close"
+                style={({ pressed }) => [s.close, pressed && { backgroundColor: '#e6e9ee' }]}>
+                <X size={14} color="#4a5260" strokeWidth={2.4} />
+              </Pressable>
             </View>
 
             {showActive ? (
-              <ScrollView contentContainerStyle={{ padding: 24, gap: 16 }}>
-                <View style={s.activeBox}>
-                  <Text style={{ fontSize: 24, marginBottom: 4 }}>{shownPlan === 'Basic' ? '⚡' : '👑'}</Text>
-                  <Text style={s.activeName}>{shownPlan} Plan</Text>
-                  {!!shownExpiry && (
-                    <Text style={s.activeUntil}>
-                      Active until {new Date(shownExpiry).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}
-                    </Text>
-                  )}
-                  <View style={s.activeBadge}><View style={s.activeDot} /><Text style={s.activeBadgeText}>Active</Text></View>
-                </View>
-                <View style={{ gap: 8 }}>
-                  {activeFeatures.map((f) => (
-                    <View key={f} style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <Text style={s.featTick}>✓</Text><Text style={s.feat}>{f}</Text>
-                    </View>
-                  ))}
-                </View>
-                {/* Solid navy, like the Pay button (user's choice, 2026-12-11; was purple → pink) */}
-                <Pressable onPress={onClose} style={s.bigBtn}>
-                  <Text style={s.bigBtnText}>Continue Using PlotMitra</Text>
-                </Pressable>
-              </ScrollView>
-            ) : (
               <>
-                <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ padding: 16, gap: 12 }}>
-                  <View style={s.cycle}>
-                    {(['monthly', 'yearly'] as const).map((c) => (
-                      <Pressable key={c} onPress={() => { setCycle(c); setSelected(proOf(c)); }} style={[s.cycleBtn, cycle === c && s.cycleOn]}>
-                        <Text style={[s.cycleText, cycle === c && { color: '#111827' }]}>{c === 'monthly' ? 'Monthly' : 'Yearly'}</Text>
-                      </Pressable>
-                    ))}
+                <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={s.body}>
+                  <View style={s.activeBox}>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={s.activeName}>{shownPlan} Plan</Text>
+                      {!!shownExpiry && (
+                        <Text style={s.activeUntil}>
+                          Active until {new Date(shownExpiry).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}
+                        </Text>
+                      )}
+                    </View>
+                    <Text style={s.activeBadge}>Active</Text>
                   </View>
-                  {plans.map((p) => <PlanCard key={p.id} plan={p} selected={selected?.id === p.id} yearly={cycle === 'yearly'} onSelect={setSelected} />)}
+                  <View style={{ gap: 8 }}>
+                    {activeFeatures.map((f) => <Feature key={f} text={f} color="#004aad" />)}
+                  </View>
                 </ScrollView>
-
-                {!!error && <Text style={s.error}>{error}</Text>}
-                {success && <Text style={s.success}>🎉 Payment successful! Welcome to {selected?.name}!</Text>}
-
-                <View style={{ paddingHorizontal: 16, paddingBottom: 20 }}>
-                  {unconfirmed && !success ? (
-                    <Pressable onPress={() => confirm(unconfirmed.proof, unconfirmed.plan)} disabled={loading} style={({ pressed }) => [s.payBtn, loading && { opacity: 0.6 }, pressed && { transform: [{ scale: 0.97 }] }]}>
-                      <Text style={s.payText}>{loading ? 'Confirming payment...' : 'Try again'}</Text>
-                    </Pressable>
-                  ) : selected && !selected.disabled && !success && (
-                    <Pressable onPress={pay} disabled={loading} style={({ pressed }) => [s.payBtn, loading && { opacity: 0.6 }, pressed && { transform: [{ scale: 0.97 }] }]}>
-                      {/* Solid navy for every plan (user's choice, 2026-12-11; was the plan's gradient) */}
-                      <Text style={s.payText}>{loading ? 'Processing...' : `Pay ${selected.priceLabel} · ${selected.name} Plan`}</Text>
-                    </Pressable>
-                  )}
-                  {/* While unconfirmed: an explicit Close still works (the proof is saved and sent again later) */}
-                  <Pressable onPress={unconfirmed && !loading ? onClose : close} style={{ paddingVertical: 8 }}>
-                    <Text style={s.later}>{success || unconfirmed ? 'Close' : 'Maybe later'}</Text>
+                <View style={[s.footer, { paddingBottom: 16 + insets.bottom }]}>
+                  <Pressable onPress={onClose} style={({ pressed }) => [s.bigBtn, pressed && { opacity: 0.9 }]}>
+                    <Text style={s.bigBtnText}>Continue Using PlotMitra</Text>
                   </Pressable>
                 </View>
               </>
+            ) : (
+              <>
+                <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={[s.body, { gap: 10 }]}>
+                  <View style={s.cycle}>
+                    {(['monthly', 'yearly'] as const).map((c) => (
+                      <Pressable key={c} onPress={() => { setCycle(c); setSelected(proOf(c)); }} accessibilityState={{ selected: cycle === c }}
+                        style={[s.cycleBtn, cycle === c && s.cycleOn]}>
+                        <Text style={[s.cycleText, cycle === c && { color: '#004aad' }]}>{c === 'monthly' ? 'Monthly' : 'Yearly · Save 17%'}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  {plans.map((p) => (
+                    <PlanCard key={p.id} plan={p} selected={selected?.id === p.id && !p.disabled}
+                      current={p.name === 'Free' ? myRank === 0 : active && user?.plan_name === p.name} onSelect={setSelected} />
+                  ))}
+                  {!!error && <Text style={s.error}>{error}</Text>}
+                  {success && <Text style={s.success}>🎉 Payment successful! Welcome to {selected?.name}!</Text>}
+                </ScrollView>
+
+                {(unconfirmed && !success) || (selected && !selected.disabled && !success) ? (
+                  <View style={[s.footer, { paddingBottom: 16 + insets.bottom }]}>
+                    {unconfirmed && !success ? (
+                      <Pressable onPress={() => confirm(unconfirmed.proof, unconfirmed.plan)} disabled={loading}
+                        style={({ pressed }) => [s.bigBtn, loading && { opacity: 0.6 }, pressed && { opacity: 0.9 }]}>
+                        <Text style={s.bigBtnText}>{loading ? 'Confirming payment...' : 'Try again'}</Text>
+                      </Pressable>
+                    ) : (
+                      <Pressable onPress={pay} disabled={loading}
+                        style={({ pressed }) => [s.bigBtn, { backgroundColor: selected!.color }, loading && { opacity: 0.6 }, pressed && { opacity: 0.9 }]}>
+                        {/* Design: the plan's colour (Pro red, Basic blue); "Pay ₹7,990 + GST · Pro Plan" */}
+                        <Text style={s.bigBtnText}>{loading ? 'Processing...' : `Pay ${selected!.priceLabel} + GST · ${selected!.name} Plan`}</Text>
+                      </Pressable>
+                    )}
+                  </View>
+                ) : <View style={{ height: insets.bottom }} />}
+              </>
             )}
-          </View>
+          </Animated.View>
+          </Animated.View>
         </View>
       </Modal>
-      <RazorpayCheckout options={checkout} onResult={onResult} />
+      <RazorpayCheckout options={checkout} onResult={onResult}
+        summary={selected ? { title: `${selected.name} Plan`, amount: `${selected.priceLabel} + GST` } : undefined} />
     </>
   );
 }
 
-/** Plan row (web: plan card / ProPlanCard) */
-function PlanCard({ plan, selected, yearly, onSelect }: { plan: Plan; selected: boolean; yearly: boolean; onSelect: (p: Plan) => void }) {
+/** design check: a 14 tick in the plan's colour, then the text (13/18) */
+function Feature({ text, color }: { text: string; color: string }) {
   return (
-    <Pressable onPress={() => !plan.disabled && onSelect(plan)}
-      style={({ pressed }) => [s.plan, {
-        borderColor: selected ? plan.color : '#e6e9ee',
-        backgroundColor: selected ? plan.bgColor : '#f5f6f8',
-        opacity: plan.disabled ? 0.6 : 1,
-      }, plan.recommended && { marginTop: 6 }, pressed && !plan.disabled && { transform: [{ scale: 0.98 }] }]}>
-      {plan.isPro && <Text style={s.proBadge}>PRO</Text>}
-      {plan.recommended && (
-        <View style={[s.reco, { backgroundColor: plan.color }]}>
-          <Text style={s.recoText}>RECOMMENDED</Text>
-        </View>
-      )}
-      <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <View style={[s.radio, { borderColor: selected ? plan.color : '#d1d5db', backgroundColor: selected ? plan.color : '#fff' }]}>
-            {selected && <View style={s.radioDot} />}
-          </View>
-          <View style={{ flex: 1 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-              <Text style={s.planName}>{plan.name}</Text>
-              {plan.disabled && <Text style={s.current}>CURRENT</Text>}
-            </View>
-            <Text style={s.featLine}>{plan.features.join(' · ')}</Text>
-          </View>
-        </View>
-        <View style={{ alignItems: 'flex-end', marginLeft: 8 }}>
-          <Text style={[s.price, { color: plan.disabled ? '#9ca3af' : plan.color }]}>
-            {plan.priceLabel}{!!plan.priceLabel1 && <Text style={s.priceNote}>{plan.priceLabel1}</Text>}
-          </Text>
-          <Text style={s.period}>/{plan.period}</Text>
-          {yearly && plan.name !== 'Free' && <Text style={s.off}>17% OFF</Text>}
-        </View>
-      </View>
-    </Pressable>
-  );
-}
-
-/** White crown in a red rounded square, rocking 0 → -10° → 10° → 0 every 2s */
-function SwingingCrown() {
-  const [v] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    const loop = Animated.loop(Animated.timing(v, { toValue: 1, duration: 2000, easing: Easing.inOut(Easing.ease), useNativeDriver: true }));
-    loop.start();
-    return () => loop.stop();
-  }, [v]);
-  return (
-    <View style={s.crownBox}>
-      <Animated.View style={{ transform: [{ rotate: v.interpolate({ inputRange: [0, 0.33, 0.66, 1], outputRange: ['0deg', '-10deg', '10deg', '0deg'] }) }] }}>
-        <Crown size={24} color="#fff" strokeWidth={2.2} />
-      </Animated.View>
+    <View style={s.featRow}>
+      <Svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.8} strokeLinecap="round" strokeLinejoin="round" style={{ marginTop: 2 }}>
+        <Path d="m5 12.5 4.5 4.5L19 7.5" />
+      </Svg>
+      <Text style={s.feat}>{text}</Text>
     </View>
   );
 }
 
+/**
+ * Plan card (design1): radio, name with a "Current plan" / "Recommended" tag, price with "for 365 days + GST";
+ * under it one line ("Everything in Basic, plus 9 more"); the picked plan lists what it adds, ticked.
+ */
+function PlanCard({ plan, selected, current, onSelect }: { plan: Plan; selected: boolean; current: boolean; onSelect: (p: Plan) => void }) {
+  const isFree = plan.name === 'Free';
+  const extra = plan.name === 'Pro' ? PRO_EXTRA : plan.name === 'Basic' ? BASIC_EXTRA : FREE_FEATURES;
+  const base = plan.name === 'Pro' ? 'Everything in Basic' : plan.name === 'Basic' ? 'Everything in Free' : '';
+  const tag = current ? 'Current plan' : plan.recommended && !plan.disabled ? 'Recommended' : '';
+  const open = selected || (isFree && current);
+  const plus = selected
+    ? (plan.name === 'Basic' ? 'All layer views, plus no limit on:' : `${base}, plus:`)
+    : isFree ? (current ? '' : `${FREE_FEATURES.length} features`)
+    : plan.name === 'Basic' ? 'All layer views and Basic tools, no limit' : `${base}, plus ${extra.length} more`;
+  return (
+    <Pressable onPress={() => !plan.disabled && onSelect(plan)} disabled={plan.disabled}
+      accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: !!plan.disabled }}
+      style={[s.plan, { borderColor: selected ? plan.color : '#e6e9ee', backgroundColor: selected ? plan.bgColor : '#fff' }]}>
+      <View style={s.planTop}>
+        <View style={[s.radio, { borderColor: selected ? plan.color : '#c3c8d0', backgroundColor: selected ? plan.color : '#fff' }]}>
+          <View style={s.radioDot} />
+        </View>
+        <View style={{ flex: 1, minWidth: 0, alignItems: 'flex-start', gap: 3 }}>
+          <Text style={s.planName}>{plan.name}</Text>
+          {!!tag && (
+            <Text style={[s.tag, current ? { color: '#4a5260', backgroundColor: '#e6e9ee' } : { color: '#fff', backgroundColor: plan.color }]}>{tag}</Text>
+          )}
+        </View>
+        <View style={{ alignItems: 'flex-end' }}>
+          <Text style={[s.price, { color: plan.disabled ? '#4a5260' : plan.color }]}>{plan.priceLabel}</Text>
+          <Text style={s.note}>{isFree ? 'forever' : `for ${plan.period} + GST`}</Text>
+        </View>
+      </View>
+      {(!!plus || open) && (
+        <View style={{ gap: 6 }}>
+          {!!plus && <Text style={s.plus}>{plus}</Text>}
+          {open && extra.map((f) => <Feature key={f} text={f} color={plan.color} />)}
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
+/** Crown drawing (design), white in the header tile */
+function CrownIcon({ color, size = 24 }: { color: string; size?: number }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z" />
+      <Path d="M5 21h14" />
+    </Svg>
+  );
+}
+
+// PlotMitra Prototype v2 (design1) payment sheet
 const s = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 16 },
-  card: { backgroundColor: '#fff', borderRadius: 24, maxHeight: '90%', overflow: 'hidden', elevation: 20 },
-  // Navy header with the Premium red crown (navy, user's choice, 2026-12-11; was near-black / #dc2626)
-  header: { alignItems: 'center', paddingHorizontal: 24, paddingTop: 20, paddingBottom: 18, overflow: 'hidden', backgroundColor: '#0a2e66' },
-  crownBox: { width: 48, height: 48, borderRadius: 14, backgroundColor: '#e81515', alignItems: 'center', justifyContent: 'center' },
-  title: { fontSize: 20, fontFamily: fonts.bold, color: '#fff', marginTop: 12 },
-  sub: { fontSize: 12, color: '#cfdcf0', fontFamily: fonts.regular, marginTop: 4 },
-  activeBox: { borderRadius: 16, padding: 16, alignItems: 'center', backgroundColor: 'rgba(227,38,45,0.06)', borderWidth: 1, borderColor: 'rgba(227,38,45,0.2)' },
-  activeName: { fontSize: 18, fontFamily: fonts.bold, color: '#1f2937' },
-  activeUntil: { fontSize: 12, color: '#9ca3af', marginTop: 4, fontFamily: fonts.regular },
-  activeBadge: { marginTop: 8, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#f0fdf4', paddingHorizontal: 12, paddingVertical: 4, borderRadius: 999 },
-  activeDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#22c55e' },
-  activeBadgeText: { fontSize: 12, fontFamily: fonts.bold, color: '#16a34a' },
-  featTick: { fontSize: 12, fontFamily: fonts.bold, color: '#22c55e' },
-  feat: { fontSize: 12, color: '#4b5563', fontFamily: fonts.regular },
-  bigBtn: { overflow: 'hidden', borderRadius: 16, paddingVertical: 12, alignItems: 'center', backgroundColor: '#0a2e66' },
-  bigBtnText: { fontSize: 14, fontFamily: fonts.bold, color: '#fff' },
-  cycle: { flexDirection: 'row', backgroundColor: '#f3f4f6', borderRadius: 16, padding: 4, marginBottom: 4 },
-  cycleBtn: { flex: 1, paddingVertical: 8, borderRadius: 12, alignItems: 'center' },
-  cycleOn: { backgroundColor: '#fff', elevation: 2, shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 3, shadowOffset: { width: 0, height: 1 } },
-  cycleText: { fontSize: 14, fontFamily: fonts.semibold, color: '#6b7280' },
-  plan: { borderWidth: 1, borderRadius: 16, padding: 16 },
-  proBadge: { position: 'absolute', top: 8, right: 8, fontSize: 9, fontFamily: fonts.bold, color: '#ea580c', backgroundColor: '#fff7ed', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
-  reco: { position: 'absolute', top: -10, left: 16, borderRadius: 999, overflow: 'hidden', paddingHorizontal: 10, paddingVertical: 2, zIndex: 2 },
-  recoText: { fontSize: 10, fontFamily: fonts.bold, color: '#fff', letterSpacing: 0.3 },
+  root: { flex: 1, justifyContent: 'flex-end' },
+  backdrop: { backgroundColor: 'rgba(20,24,31,0.5)' },
+  // Fills the screen and holds the sheet at its foot (its percent heights are of this)
+  slot: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, justifyContent: 'flex-end' },
+  sheet: {
+    maxHeight: '90%', backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingTop: 10, overflow: 'hidden',
+    boxShadow: '0px -14px 34px rgba(20,24,40,0.3)',
+  },
+  handleWrap: { alignItems: 'center' },
+  handle: { width: 38, height: 4, borderRadius: 2, backgroundColor: '#d5d9e0' },
+  // Crown tile 36 (radius 10), title 17 ExtraBold over a 12 line, ✕ 32
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12 },
+  crownBox: { width: 36, height: 36, borderRadius: 10, backgroundColor: '#e3262d', alignItems: 'center', justifyContent: 'center' },
+  title: { fontSize: 17, fontFamily: fonts.extrabold, color: '#14181f' },
+  sub: { fontSize: 12, fontFamily: fonts.regular, color: '#4a5260' },
+  close: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#f1f3f6', alignItems: 'center', justifyContent: 'center' },
+  body: { paddingHorizontal: 16, paddingBottom: 12, gap: 12 },
+  footer: { paddingHorizontal: 16, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#eef0f3' },
+  // "Pro Plan / Active until …" and a green Active pill, on light blue
+  activeBox: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 12, padding: 12, backgroundColor: '#eef3fb' },
+  activeName: { fontSize: 15, fontFamily: fonts.extrabold, color: '#14181f' },
+  activeUntil: { fontSize: 12, fontFamily: fonts.regular, color: '#4a5260' },
+  activeBadge: { fontSize: 12, fontFamily: fonts.bold, color: '#15803d', backgroundColor: '#e9f8ee', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999, overflow: 'hidden' },
+  featRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  feat: { flex: 1, fontSize: 13, lineHeight: 18, fontFamily: fonts.regular, color: '#14181f' },
+  bigBtn: { borderRadius: 12, height: 48, alignItems: 'center', justifyContent: 'center', backgroundColor: '#004aad' },
+  bigBtnText: { fontSize: 15, fontFamily: fonts.bold, color: '#fff' },
+  // Monthly / Yearly: 40 tall, radius 9, in a light blue bar (radius 12, 4 inside)
+  cycle: { flexDirection: 'row', backgroundColor: '#eef3fb', borderRadius: 12, padding: 4 },
+  cycleBtn: { flex: 1, height: 40, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  cycleOn: { backgroundColor: '#fff' },
+  cycleText: { fontSize: 13, fontFamily: fonts.bold, color: '#4a5260' },
+  plan: { borderWidth: 2, borderRadius: 12, padding: 12, gap: 10 },
+  planTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   radioDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#fff' },
-  planName: { fontSize: 14, fontFamily: fonts.bold, color: '#1f2937' },
-  current: { fontSize: 9, fontFamily: fonts.bold, color: '#6b7280', letterSpacing: 0.3 },
-  featLine: { fontSize: 10, color: '#6b7280', lineHeight: 15, marginTop: 4, fontFamily: fonts.regular },
-  price: { fontSize: 18, fontFamily: fonts.bold },
-  priceNote: { fontSize: 8, color: '#1f2937', fontFamily: fonts.regular },
-  period: { fontSize: 10, color: '#9ca3af', fontFamily: fonts.regular },
-  off: { marginTop: 4, fontSize: 9, fontFamily: fonts.bold, color: '#16a34a', backgroundColor: '#f0fdf4', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
-  error: { marginHorizontal: 16, marginBottom: 12, backgroundColor: '#fef2f2', color: '#dc2626', fontSize: 12, padding: 12, borderRadius: 12, overflow: 'hidden', textAlign: 'center', fontFamily: fonts.regular },
-  success: { marginHorizontal: 16, marginBottom: 12, backgroundColor: '#f0fdf4', color: '#16a34a', fontSize: 14, padding: 12, borderRadius: 12, overflow: 'hidden', textAlign: 'center', fontFamily: fonts.semibold },
-  payBtn: { overflow: 'hidden', borderRadius: 16, paddingVertical: 16, alignItems: 'center', marginBottom: 8, elevation: 6, backgroundColor: '#0a2e66' },
-  payText: { fontSize: 16, fontFamily: fonts.bold, color: '#fff' },
-  later: { fontSize: 14, color: '#9ca3af', textAlign: 'center', fontFamily: fonts.regular },
+  planName: { fontSize: 16, fontFamily: fonts.extrabold, color: '#14181f' },
+  tag: { fontSize: 11, fontFamily: fonts.bold, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
+  price: { fontSize: 18, fontFamily: fonts.extrabold },
+  note: { fontSize: 12, fontFamily: fonts.regular, color: '#4a5260' },
+  plus: { fontSize: 13, lineHeight: 18, fontFamily: fonts.bold, color: '#4a5260' },
+  error: { backgroundColor: '#fef2f2', color: '#dc2626', fontSize: 12, padding: 12, borderRadius: 12, overflow: 'hidden', textAlign: 'center', fontFamily: fonts.regular },
+  success: { backgroundColor: '#f0fdf4', color: '#16a34a', fontSize: 14, padding: 12, borderRadius: 12, overflow: 'hidden', textAlign: 'center', fontFamily: fonts.semibold },
 });

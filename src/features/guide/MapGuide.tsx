@@ -119,7 +119,16 @@ export function MapGuide({ visible, onClose, blurTarget }: { visible: boolean; o
       ] }]}>
       <View style={s.card}>
         <View style={s.imageWrap}>
-          <View style={[StyleSheet.absoluteFill, { backgroundColor: '#f1f6fd' }]} />
+          {/* Design: linear-gradient(135deg, #eef3fb, #e6e9ee) — CSS 135deg line on a 290 × 170 box */}
+          <Svg style={StyleSheet.absoluteFill} pointerEvents="none">
+            <Defs>
+              <LinearGradient id="mapGuideBg" gradientUnits="userSpaceOnUse" x1="30" y1="-30" x2="260" y2="200">
+                <Stop offset="0" stopColor="#eef3fb" />
+                <Stop offset="1" stopColor="#e6e9ee" />
+              </LinearGradient>
+            </Defs>
+            <Rect x="0" y="0" width="100%" height="100%" fill="url(#mapGuideBg)" />
+          </Svg>
           <Image source={require('../../../assets/images/map-guide.jpg')} style={s.image} resizeMode="cover" />
           {/* Glowing blue ring around the hand, always visible, breathing until Next (user's choice, 2026-12-11):
               only the soft 3.5px blue ring (the thin inner line was removed, user's choice, 2026-12-11) */}
@@ -179,8 +188,8 @@ const s = StyleSheet.create({
   // aligned to the top like the design, so the frame falls outside; 85% (web: 60%) so it isn't washed out
   // (user's choice, 2026-12-11)
   image: { position: 'absolute', top: -IMG_TOP_CROP, left: -(IMG_W - CARD_W) / 2, width: IMG_W, height: IMG_H, opacity: 0.85 },
-  // Soft blue halo just around the ring (3.5px band)
-  halo: { position: 'absolute', width: 98, height: 98, borderRadius: 49, borderWidth: 3.5, borderColor: 'rgba(11,74,162,0.25)' },
+  // Soft blue halo just around the ring (2.5px band; was 3.5, user's choice 2026-12-16)
+  halo: { position: 'absolute', width: 98, height: 98, borderRadius: 49, borderWidth: 2.5, borderColor: 'rgba(11,74,162,0.25)' },
   // Whole image area, centring the ring and the hand on the same point in the middle of the picture
   // (the 20px-up shift was removed once the fade drew properly; user's choice, 2026-12-11)
   center: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
@@ -194,13 +203,13 @@ const s = StyleSheet.create({
   },
   fade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 40 },
   body: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 20, alignItems: 'center', gap: 12 },
-  title: { fontSize: 16, fontFamily: fonts.bold, color: '#111827' },
-  text: { fontSize: 12, lineHeight: 20, color: '#9ca3af', fontFamily: fonts.regular, marginTop: 4 },
+  title: { fontSize: 16, fontFamily: fonts.bold, color: '#14181f' },
+  text: { fontSize: 12, lineHeight: 20, color: '#9aa1ab', fontFamily: fonts.regular, marginTop: 4 },
   next: {
     alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    // Solid brand blue with a soft blue shadow (design; user's choice, 2026-12-11; was purple → pink)
-    paddingVertical: 10, borderRadius: 16, overflow: 'hidden', elevation: 8, backgroundColor: '#0b4aa2',
-    shadowColor: '#0b4aa2', shadowOpacity: 0.35, shadowRadius: 10, shadowOffset: { width: 0, height: 6 },
+    // Design: 48 high, radius 12, #004aad, box-shadow 0 6px 10px rgba(0,74,173,.4)
+    height: 48, borderRadius: 12, overflow: 'hidden', backgroundColor: '#004aad',
+    boxShadow: '0px 6px 10px rgba(0,74,173,0.4)',
   },
   shine: { position: 'absolute', top: 0, bottom: 0, width: 80, backgroundColor: 'rgba(255,255,255,0.25)' },
   nextText: { fontSize: 14, fontFamily: fonts.bold, color: '#fff' },

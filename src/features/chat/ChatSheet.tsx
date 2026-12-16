@@ -16,13 +16,14 @@ import { gatherParcelContext } from './chatContext';
 // plotmitrafront Chat/ChatPanel.jsx inside the mobile "Land Assistant" bottom sheet (MobileInterface.jsx)
 
 const CHAT_URL = 'https://plotmitra.geopulsea.com/api/api/chat';
+const CHAT_TIMEOUT_MS = 60_000;
 const SUGGESTIONS = ['Ready Reckoner Rate', 'Affected layers', 'Owner info', 'Area'];
 type Msg = { from: 'user' | 'bot'; text: string };
 
 export function ChatSheet({ visible, onClose, parcel }: { visible: boolean; onClose: () => void; parcel: Parcel | null }) {
   const insets = useSafeAreaInsets();
   return (
-    <Sheet visible={visible} onClose={onClose} bottom={0} height="55%" zIndex={60} elevation={20} backdrop={false}
+    <Sheet visible={visible} onClose={onClose} swipe bottom={0} height="55%" zIndex={60} elevation={20} backdrop={false}
       style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#f3f4f6' }}>
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1, paddingBottom: insets.bottom }}>
         <View style={s.header}>
@@ -73,12 +74,16 @@ function Chat({ parcel, onClose }: { parcel: Parcel | null; onClose: () => void 
     setInput(''); setTyping(true);
     const context = ctxPromise.current ? await ctxPromise.current : null;
     let reply: string;
+    // A stalled answer ends as the network error below, so the typing dots don't block sending forever
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), CHAT_TIMEOUT_MS);
     try {
       const token = await getValidAccessToken();
       const res = await fetch(CHAT_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ question: q, context, history }),
+        signal: ctrl.signal,
       });
       if (!res.ok) {
         reply = res.status === 403 ? 'The Land Assistant is available on the Pro plan.'
@@ -90,6 +95,8 @@ function Chat({ parcel, onClose }: { parcel: Parcel | null; onClose: () => void 
       }
     } catch {
       reply = 'Network error. Please check your connection and try again.';
+    } finally {
+      clearTimeout(timer);
     }
     setMessages((p) => [...p, { from: 'bot', text: reply }]);
     setTyping(false);

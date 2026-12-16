@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Animated, Modal, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { Animated, Modal, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { ChevronLeft, ChevronRight, History, X } from 'lucide-react-native';
+import { SkGroup, SkLine, Skel } from '@/components/Skeleton';
 import { Gradient } from '@/components/Gradient';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
@@ -17,7 +18,7 @@ import { useMapState } from '@/map/MapContext';
 // ("Loading imagery…" while switching), ‹ › and a release slider with year labels; an "Imagery · date" pill
 // on the map. Gate popup for login / trial (plotmitrafront SatelliteTool.jsx).
 
-const BLUE = '#0b4aa2';
+const BLUE = '#004aad';
 
 const CACHE_KEY = 'wayback_versions_cache_v2';
 const CACHE_TTL_DAYS = 30;
@@ -148,7 +149,7 @@ export function SatelliteTool() {
         <Pressable style={s.backdrop} onPress={close}>
           {/* Logged out: the design's plain white card (PlotMitra Prototype v2); Free Trial Ended keeps the web look */}
           <Pressable style={[s.gate, !isLoggedIn && s.gatePlain]} onPress={() => {}}>
-            {isLoggedIn && <View style={s.gateBar}><Gradient3 /></View>}
+            <View style={[s.gateBar, !isLoggedIn && { backgroundColor: GATE_BLUE }]}>{isLoggedIn && <Gradient3 />}</View>
             <View style={s.gateBody}>
               {!isLoggedIn ? (
                 <>
@@ -159,13 +160,13 @@ export function SatelliteTool() {
                   </View>
                   <View style={{ alignItems: 'center' }}>
                     <Text style={[s.gateTitle, s.gateTitlePlain]}>Login Required</Text>
-                    <Text style={s.gateText}>Please login to access historical satellite imagery</Text>
+                    <Text style={[s.gateText, s.gateTextPlain]}>Please login to access historical satellite imagery</Text>
                   </View>
                   <View style={{ alignSelf: 'stretch', gap: 8 }}>
                     <Pressable style={({ pressed }) => [s.gateBtn, s.gateBtnSolid, pressed && { opacity: 0.9 }]} onPress={() => { close(); events.openLogin.emit(); }}>
                       <Text style={s.gateBtnText}>Login to Continue</Text>
                     </Pressable>
-                    <Pressable onPress={close} style={{ paddingVertical: 8 }}><Text style={s.closeText}>Close</Text></Pressable>
+                    <Pressable onPress={close} style={{ paddingVertical: 8 }}><Text style={[s.closeText, s.closeTextPlain]}>Close</Text></Pressable>
                   </View>
                 </>
               ) : (
@@ -220,7 +221,7 @@ export function SatelliteTool() {
       {access === 'ok' && !!shown && (
         <View pointerEvents="none" style={[s.pillWrap, { top: insets.top + 64 }]}>
           <View style={s.pill}>
-            <History size={12} color="#fff" strokeWidth={2.4} />
+            <History size={13} color="#fff" strokeWidth={2.4} />
             <Text style={s.pillText}>Imagery · {fmtFull(shown)}</Text>
           </View>
         </View>
@@ -228,16 +229,31 @@ export function SatelliteTool() {
 
       <View style={[s.card, { paddingBottom: 12 + insets.bottom }]}>
         {access === 'checking' ? (
-          <View style={s.checkingRow}>
-            <ActivityIndicator size="small" color={BLUE} />
-            <Text style={s.checking}>Checking access…</Text>
-            <View style={{ flex: 1 }} />
-            <CloseButton onPress={close} />
-          </View>
+          // The card's shape while access is checked: the three head lines (✕ stays usable) and the slider row
+          <>
+            <View style={s.head}>
+              <SkGroup style={s.headText}>
+                <SkLine h={16}><Skel w={112} h={9} r={4} /></SkLine>
+                <SkLine h={24}><Skel w={136} h={18} r={6} d={0.1} /></SkLine>
+                <SkLine h={16}><Skel w={176} h={9} r={4} d={0.2} /></SkLine>
+              </SkGroup>
+              <CloseButton onPress={close} />
+            </View>
+            <View style={s.sliderRow}>
+              <Skel w={44} h={44} r={12} d={0.3} />
+              <View style={s.trackCol}>
+                <View style={s.track}><Skel h={4} r={2} d={0.1} /></View>
+                <View style={[s.years, { flexDirection: 'row', justifyContent: 'space-between' }]}>
+                  {[0, 0.1, 0.2, 0.3].map((d) => <Skel key={d} w={16} h={8} r={4} d={d} style={{ marginTop: 3 }} />)}
+                </View>
+              </View>
+              <Skel w={44} h={44} r={12} d={0.2} />
+            </View>
+          </>
         ) : (
           <>
             <View style={s.head}>
-              <View style={{ flex: 1 }}>
+              <View style={s.headText}>
                 <Text style={s.kicker}>Historical imagery</Text>
                 <Text style={[s.bigDate, loading && { opacity: 0.45 }]}>{shown ? fmtFull(shown) : '—'}</Text>
                 <Text style={s.sub}>{loading ? 'Loading imagery…' : idx >= 0 ? `Esri Wayback · release ${idx + 1} of ${n}` : 'Esri Wayback'}</Text>
@@ -247,10 +263,10 @@ export function SatelliteTool() {
 
             <View style={s.sliderRow}>
               <Pressable onPress={() => idx > 0 && change(years[idx - 1])} disabled={idx <= 0} hitSlop={6} accessibilityLabel="Earlier imagery"
-                style={({ pressed }) => [s.step, idx <= 0 && { opacity: 0.35 }, pressed && { backgroundColor: '#f1f3f6' }]}>
-                <ChevronLeft size={16} color="#14181f" strokeWidth={2.4} />
+                style={({ pressed }) => [s.step, idx <= 0 && { opacity: 0.35 }, pressed && { backgroundColor: '#f1f6fd' }]}>
+                <ChevronLeft size={18} color={BLUE} strokeWidth={2.6} />
               </Pressable>
-              <View style={{ flex: 1 }}>
+              <View style={s.trackCol}>
                 <View style={s.track}
                   onLayout={(e: LayoutChangeEvent) => setTrackW(e.nativeEvent.layout.width)}
                   onStartShouldSetResponder={() => true}
@@ -275,8 +291,8 @@ export function SatelliteTool() {
                 </View>
               </View>
               <Pressable onPress={() => idx < n - 1 && change(years[idx + 1])} disabled={idx >= n - 1} hitSlop={6} accessibilityLabel="Later imagery"
-                style={({ pressed }) => [s.step, idx >= n - 1 && { opacity: 0.35 }, pressed && { backgroundColor: '#f1f3f6' }]}>
-                <ChevronRight size={16} color="#14181f" strokeWidth={2.4} />
+                style={({ pressed }) => [s.step, idx >= n - 1 && { opacity: 0.35 }, pressed && { backgroundColor: '#f1f6fd' }]}>
+                <ChevronRight size={18} color={BLUE} strokeWidth={2.6} />
               </Pressable>
             </View>
           </>
@@ -288,8 +304,8 @@ export function SatelliteTool() {
 
 function CloseButton({ onPress }: { onPress: () => void }) {
   return (
-    <Pressable onPress={onPress} hitSlop={8} accessibilityLabel="Close" style={({ pressed }) => [s.close, pressed && { opacity: 0.85 }]}>
-      <X size={16} color="#fff" strokeWidth={2.6} />
+    <Pressable onPress={onPress} hitSlop={8} accessibilityLabel="Close" style={({ pressed }) => [s.close, pressed && { backgroundColor: '#e6e9ee' }]}>
+      <X size={14} color="#4a5260" strokeWidth={2.6} />
     </Pressable>
   );
 }
@@ -320,44 +336,49 @@ function Wiggle({ children }: { children: ReactNode }) {
 }
 
 /** Logged-out "Login Required" card's blue (design) */
-const GATE_BLUE = '#0b4aa2';
+const GATE_BLUE = '#004aad';
 
 const s = StyleSheet.create({
   // Bottom card over the nav bar (design: Satellite history)
   card: {
     position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 60, elevation: 20, backgroundColor: '#fff',
-    borderTopLeftRadius: 18, borderTopRightRadius: 18, borderTopWidth: 1, borderColor: '#eef0f3',
-    paddingHorizontal: 14, paddingTop: 12, gap: 10,
-    shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 12, shadowOffset: { width: 0, height: -4 },
+    borderTopLeftRadius: 20, borderTopRightRadius: 20,
+    paddingHorizontal: 12, paddingTop: 10, gap: 8,
+    boxShadow: '0px -6px 20px rgba(0,0,0,0.18)',
   },
-  checkingRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
-  checking: { fontSize: 12.5, color: '#6b7380', fontFamily: fonts.semibold },
-  head: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  kicker: { fontSize: 11.5, color: '#6b7380', fontFamily: fonts.semibold },
-  bigDate: { fontSize: 20, color: '#14181f', fontFamily: fonts.extrabold, marginTop: 1 },
-  sub: { fontSize: 11.5, color: '#6b7380', fontFamily: fonts.regular, marginTop: 1 },
-  close: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#4a5260', alignItems: 'center', justifyContent: 'center' },
-  sliderRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
-  step: { width: 34, height: 34, borderRadius: 9, borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', marginTop: -3 },
+  head: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  headText: { flex: 1, minWidth: 0, gap: 1 },
+  kicker: { fontSize: 12, color: '#6b7380', fontFamily: fonts.bold },
+  bigDate: { fontSize: 20, lineHeight: 24, color: '#14181f', fontFamily: fonts.extrabold },
+  sub: { fontSize: 12, color: '#6b7380', fontFamily: fonts.medium },
+  close: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#f1f3f6', alignItems: 'center', justifyContent: 'center', alignSelf: 'flex-start' },
+  sliderRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  step: { width: 44, height: 44, borderRadius: 12, borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  trackCol: { flex: 1, minWidth: 0, gap: 4 },
   track: { height: 28, justifyContent: 'center' },
-  rail: { position: 'absolute', left: 0, right: 0, top: 12, height: 4, borderRadius: 2, backgroundColor: '#e6e9ee' },
+  rail: { position: 'absolute', left: 0, right: 0, top: 12, height: 4, borderRadius: 2, backgroundColor: '#e3e7ee' },
   fill: { position: 'absolute', left: 0, top: 12, height: 4, borderRadius: 2, backgroundColor: BLUE },
-  tick: { position: 'absolute', width: 1, marginLeft: -0.5 },
-  knob: { position: 'absolute', top: 4, width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff', borderWidth: 3, borderColor: BLUE, elevation: 2 },
+  tick: { position: 'absolute', width: 1.5, marginLeft: -0.75 },
+  knob: {
+    position: 'absolute', top: 4, width: 20, height: 20, borderRadius: 10, backgroundColor: '#fff', borderWidth: 3, borderColor: BLUE,
+    boxShadow: '0px 1px 4px rgba(0,0,0,0.25)',
+  },
   years: { height: 14 },
   yearText: { position: 'absolute', width: 24, textAlign: 'center', fontSize: 10, color: '#9aa1ab', fontFamily: fonts.semibold },
   // Map pill under the search bar: "Imagery · 11 Aug 2025"
   pillWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 40, elevation: 10 },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(20,24,31,0.82)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999 },
-  pillText: { fontSize: 11, color: '#fff', fontFamily: fonts.bold },
+  pill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(20,24,31,0.82)', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
+  pillText: { fontSize: 12, color: '#fff', fontFamily: fonts.bold },
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.3)', alignItems: 'center', justifyContent: 'center' },
   gate: { width: 288, backgroundColor: '#fff', borderRadius: 16, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(0,0,0,0.08)', elevation: 16 },
   gateBar: { height: 6 },
-  // Logged-out card (design): plain white, larger corners, no border; blue lock tile, solid blue button
-  gatePlain: { width: 295, borderRadius: 20, borderWidth: 0 },
+  // Logged-out card (design): blue strip on top, blue lock tile, solid blue 44 button
+  gatePlain: { elevation: 0, boxShadow: '0px 16px 32px rgba(0,0,0,0.25)' },
   gateIconBlue: { backgroundColor: '#eef3fb' },
-  gateTitlePlain: { fontSize: 17, color: '#14181f' },
-  gateBtnSolid: { backgroundColor: GATE_BLUE, paddingVertical: 12, elevation: 0 },
+  gateTitlePlain: { fontSize: 16, color: '#14181f' },
+  gateTextPlain: { color: '#9aa1ab' },
+  gateBtnSolid: { backgroundColor: GATE_BLUE, height: 44, paddingVertical: 0, justifyContent: 'center', elevation: 0 },
+  closeTextPlain: { color: '#9aa1ab' },
   gateBody: { padding: 24, alignItems: 'center', gap: 16 },
   gateIcon: { width: 48, height: 48, borderRadius: 16, backgroundColor: '#faf5ff', alignItems: 'center', justifyContent: 'center' },
   crownBox: { width: 56, height: 56, borderRadius: 16, backgroundColor: '#fefce8', alignItems: 'center', justifyContent: 'center' },

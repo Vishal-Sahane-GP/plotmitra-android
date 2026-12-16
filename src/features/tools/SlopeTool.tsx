@@ -2,15 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { bearing as turfBearing, distance as turfDistance, point } from '@turf/turf';
-import Svg, { Path } from 'react-native-svg';
-import { ChevronDown, Mountain, X } from 'lucide-react-native';
-import { Handle, Sheet } from '@/components/ui';
+import Svg, { Line, Path } from 'react-native-svg';
+import { ChevronDown, X } from 'lucide-react-native';
+import { Sheet } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
 import { errorCode, planJson } from '@/lib/planRequest';
 import { useAuth } from '@/auth/AuthContext';
 import { useMapState } from '@/map/MapContext';
-import { LoginGate } from '@/features/insights/LandInsightsSheet';
 import { EL_BLUE, EL_RED, ElevationChart, fmtDist } from './ElevationChart';
 
 // Elevation profile between two tapped points. Look: PlotMitra Prototype v2 (design/User flow design request1.html):
@@ -136,6 +135,7 @@ export function SlopeTool() {
   }, [open, collapsed, profile, sheetH]);
 
   const close = () => m.setTool('none');
+  const toggle = () => setCollapsed((c) => !c);
   const upgrade = () => events.openPayment.emit('basic');
   const login = () => { close(); events.openLogin.emit(); };
 
@@ -150,12 +150,6 @@ export function SlopeTool() {
   const minE = profile?.min_elevation ?? (elevs.length ? Math.min(...elevs) : 0);
   const maxE = profile?.max_elevation ?? (elevs.length ? Math.max(...elevs) : 0);
   const [badgeLabel, badgeBg, badgeFg] = slopeBadge(absSlope);
-  // Total climb / descent along the line (design: "+52 / −18 m"), summed from the profile points
-  let gain = 0; let loss = 0;
-  for (let i = 1; i < elevs.length; i++) {
-    const d = elevs[i] - elevs[i - 1];
-    if (d > 0) gain += d; else loss -= d;
-  }
   const hasResult = !loading && !!profile && slope != null && ps.length > 0;
   const sp = scrub != null ? ps[Math.min(scrub, ps.length - 1)] : null;
   const slopeText = slope != null ? `${slope < 0 ? '−' : ''}${absSlope.toFixed(1)}%` : '';
@@ -163,39 +157,58 @@ export function SlopeTool() {
   const locked = error === 'FREE_TRIAL_EXPIRED' || error === 'REQUIRES_PLAN';
 
   return (
-    <Sheet visible={open} onClose={close} bottom={0} backdrop={false} maxHeight="60%" zIndex={60} elevation={20}
+    <Sheet visible={open} onClose={close} swipe bottom={0} backdrop={false} maxHeight="60%" zIndex={60} elevation={20}
       onHeight={setSheetH}
-      style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#eef0f3', backgroundColor: '#fff' }}>
-      <Handle />
+      style={s.sheet}>
+      {/* Handle: tap to collapse / expand (design slToggle) */}
+      <Pressable onPress={toggle} hitSlop={{ top: 8, bottom: 6, left: 40, right: 40 }} style={s.handleWrap}
+        accessibilityRole="button" accessibilityLabel={collapsed ? 'Expand elevation profile' : 'Collapse elevation profile'}>
+        <View style={s.handle} />
+      </Pressable>
       <View style={[s.header, !collapsed && s.headerLine]}>
-        <Pressable onPress={() => setCollapsed((c) => !c)} hitSlop={8} style={s.headLeft}
+        <Pressable onPress={toggle} hitSlop={8} style={s.headLeft}
           accessibilityRole="button" accessibilityLabel={collapsed ? 'Expand elevation profile' : 'Collapse elevation profile'}>
-          <Mountain size={17} color={EL_BLUE} strokeWidth={2} />
+          <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke={EL_BLUE} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+            <Path d="m8 3 4 8 5-5 5 15H2L8 3z" />
+          </Svg>
           <Text style={s.headTitle}>Elevation Profile</Text>
-          <ChevronDown size={16} color={MUTED} strokeWidth={2.2} style={{ transform: [{ rotate: collapsed ? '180deg' : '0deg' }] }} />
+          <ChevronDown size={14} color={MUTED} strokeWidth={2.4} style={{ transform: [{ rotate: collapsed ? '180deg' : '0deg' }] }} />
         </Pressable>
         <View style={s.headRight}>
           {pts.length > 0 && (
-            <Pressable onPress={clear} hitSlop={8}><Text style={s.clearText}>Clear</Text></Pressable>
+            <Pressable onPress={clear} hitSlop={8} style={s.clearBtn}><Text style={s.clearText}>Clear</Text></Pressable>
           )}
-          <Pressable onPress={close} hitSlop={10} accessibilityLabel="Close"><X size={18} color={MUTED} strokeWidth={2.2} /></Pressable>
+          <Pressable onPress={close} hitSlop={6} accessibilityLabel="Close"
+            style={({ pressed }) => [s.closeBtn, pressed && { backgroundColor: '#e6e9ee' }]}>
+            <X size={14} color="#4a5260" strokeWidth={2.4} />
+          </Pressable>
         </View>
       </View>
 
       {collapsed ? (
         hasResult && isLoggedIn && (
-          <View style={[s.summary, { paddingBottom: 12 + insets.bottom }]}>
+          <Pressable onPress={toggle} style={[s.summary, { paddingBottom: 10 + insets.bottom }]}>
             <Text style={s.summaryText} numberOfLines={1}>
-              {fmtDist(distM)} · {slopeText} · {ratioText(absSlope)}
+              {fmtDist(distM)}<Text style={s.dot}>{'  ·  '}</Text>{slopeText}<Text style={s.dot}>{'  ·  '}</Text>{ratioText(absSlope)}
             </Text>
-            <Text style={[s.badge, { backgroundColor: badgeBg, color: badgeFg }]}>{badgeLabel}</Text>
-          </View>
+            <Text style={[s.badge, s.summaryBadge, { backgroundColor: badgeBg, color: badgeFg }]}>{badgeLabel}</Text>
+          </Pressable>
         )
       ) : (
-        <ScrollView contentContainerStyle={[s.body, { paddingBottom: 14 + insets.bottom }]}>
+        <ScrollView contentContainerStyle={[s.body, { paddingBottom: 12 + insets.bottom }]}>
           {!isLoggedIn || error === 'REQUIRES_LOGIN' ? (
-            <LoginGate text="Please login to use elevation profile"
-              items={['Elevation profile analysis', 'Slope percentage calculation', 'Elevation chart visualization']} onLogin={login} />
+            <View style={s.login}>
+              <View style={s.loginTile}>
+                <Svg width={24} height={24} viewBox="0 0 24 24" fill="none" stroke={EL_BLUE} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                </Svg>
+              </View>
+              <Text style={s.loginTitle}>Login Required</Text>
+              <Text style={s.loginSub}>Please login to use elevation profile</Text>
+              <Pressable onPress={login} style={({ pressed }) => [s.loginBtn, pressed && { opacity: 0.9 }]}>
+                <Text style={s.loginBtnText}>Login to Continue</Text>
+              </Pressable>
+            </View>
           ) : (
             <>
               {pts.length < 2 && (
@@ -215,33 +228,33 @@ export function SlopeTool() {
                     <Stat label="Ratio" value={ratioText(absSlope)} />
                     <Stat label="Min–Max" value={`${Math.round(minE)}–${Math.round(maxE)} m`} />
                   </View>
-                  <Text style={s.climb} numberOfLines={1}>
-                    {/* design elGain: "+52 / −18 m" */}
-                    Climb / Descent <Text style={s.climbValue}>+{Math.round(gain)} / −{Math.round(loss)} m</Text>
-                  </Text>
-                  <View style={s.readoutRow}>
-                    <Text style={[s.readout, sp && { color: EL_BLUE, fontFamily: fonts.semibold }]} numberOfLines={1}>
-                      {sp ? `${Math.round(sp.elevation)} m · ${fmtDist(sp.distance)} from A` : 'Drag on the chart to scrub'}
-                    </Text>
-                    <Text style={[s.badge, { backgroundColor: badgeBg, color: badgeFg }]}>{badgeLabel}</Text>
+                  <View style={s.chartBlock}>
+                    <View style={s.readoutRow}>
+                      <Text style={[s.readout, sp && { color: EL_BLUE }]} numberOfLines={1}>
+                        {sp ? `${Math.round(sp.elevation)} m · ${fmtDist(sp.distance)} from A` : 'Drag on the chart to scrub'}
+                      </Text>
+                      <Text style={[s.badge, { backgroundColor: badgeBg, color: badgeFg }]}>{badgeLabel}</Text>
+                    </View>
+                    <ElevationChart data={ps.map((p) => ({ distance: p.distance, elevation: p.elevation }))} onScrub={setScrub} />
                   </View>
-                  <ElevationChart data={ps.map((p) => ({ distance: p.distance, elevation: p.elevation }))} onScrub={setScrub} />
                 </>
               )}
               {error && !loading && (
                 locked ? (
                   <View style={s.locked}>
                     <FaintChart />
-                    <Text style={s.lockedTitle}>Unlock elevation profile</Text>
-                    <Text style={s.lockedText}>Slope, ratio and height between A and B</Text>
-                    <Pressable onPress={upgrade} style={({ pressed }) => [s.upgradeBtn, pressed && { opacity: 0.9 }]}>
-                      <Text style={s.upgradeText}>Upgrade to Basic</Text>
-                    </Pressable>
+                    <View style={s.lockedOverlay}>
+                      <Text style={s.lockedTitle}>Unlock elevation profile</Text>
+                      <Text style={s.lockedText}>Slope, ratio and height between A and B</Text>
+                      <Pressable onPress={upgrade} style={({ pressed }) => [s.upgradeBtn, pressed && { opacity: 0.9 }]}>
+                        <Text style={s.upgradeText}>Upgrade to Basic</Text>
+                      </Pressable>
+                    </View>
                   </View>
                 ) : (
                   <View style={s.errorBox}>
                     <Text style={s.errorTitle}>Could not fetch elevation</Text>
-                    <Text style={s.lockedText}>{error}</Text>
+                    <Text style={s.errorText}>{error}</Text>
                   </View>
                 )
               )}
@@ -278,55 +291,82 @@ function Stat({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-/** Pale chart picture behind the "Unlock" text */
+/** Pale chart picture behind the "Unlock" text (design: dashed grid, area and line, faded) */
 function FaintChart() {
+  const line = 'M0,70 C40,62 60,48 100,52 C140,56 160,40 200,44 C240,48 260,30 300,26';
   return (
-    <Svg style={StyleSheet.absoluteFill} viewBox="0 0 300 100" preserveAspectRatio="none" pointerEvents="none">
-      <Path d="M0,70 C40,62 60,48 100,52 C140,56 160,40 200,44 C240,48 260,30 300,26 L300,100 L0,100 Z" fill={EL_BLUE} opacity={0.06} />
-      <Path d="M0,70 C40,62 60,48 100,52 C140,56 160,40 200,44 C240,48 260,30 300,26" stroke={EL_BLUE} strokeOpacity={0.12} strokeWidth={2} fill="none" />
-    </Svg>
+    <View style={s.faint} pointerEvents="none">
+      <Svg width="100%" height="100%" viewBox="0 0 300 100" preserveAspectRatio="none">
+        {[25, 50, 75].map((y) => (
+          <Line key={y} x1={0} y1={y} x2={300} y2={y} stroke={BORDER} strokeWidth={1} strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+        ))}
+        <Path d={`${line} L300,100 L0,100 Z`} fill="rgba(0,74,173,0.12)" />
+        <Path d={line} stroke={EL_BLUE} strokeWidth={2} fill="none" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+      </Svg>
+    </View>
   );
 }
 
 const s = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 2, paddingBottom: 10 },
-  headerLine: { borderBottomWidth: 1, borderBottomColor: '#eef0f3' },
-  headLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  headTitle: { color: DARK, fontSize: 15, fontFamily: fonts.bold },
-  headRight: { flexDirection: 'row', alignItems: 'center', gap: 16 },
-  clearText: { color: EL_BLUE, fontSize: 13, fontFamily: fonts.semibold },
-  body: { paddingHorizontal: 12, paddingTop: 12 },
+  sheet: {
+    borderTopLeftRadius: 20, borderTopRightRadius: 20, backgroundColor: '#fff',
+    boxShadow: '0px -6px 20px rgba(0,0,0,0.18)',
+  },
+  handleWrap: { alignItems: 'center', paddingTop: 6 },
+  handle: { width: 36, height: 4, borderRadius: 2, backgroundColor: '#d9dde3' },
+  header: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+    paddingHorizontal: 12, paddingTop: 4, paddingBottom: 8, borderBottomWidth: 1, borderBottomColor: 'transparent',
+  },
+  headerLine: { borderBottomColor: '#eef0f3' },
+  headLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headTitle: { color: DARK, fontSize: 15, fontFamily: fonts.extrabold },
+  headRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  clearBtn: { paddingHorizontal: 4, paddingVertical: 2 },
+  clearText: { color: EL_BLUE, fontSize: 12, fontFamily: fonts.bold },
+  closeBtn: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#f1f3f6', alignItems: 'center', justifyContent: 'center' },
+  body: { paddingHorizontal: 12, paddingTop: 10, gap: 8 },
+  login: { alignItems: 'center', gap: 10, paddingVertical: 8 },
+  loginTile: { width: 48, height: 48, borderRadius: 14, backgroundColor: '#eef3fb', alignItems: 'center', justifyContent: 'center' },
+  loginTitle: { fontSize: 14, fontFamily: fonts.bold, color: DARK },
+  loginSub: { fontSize: 12, fontFamily: fonts.regular, color: '#9aa1ab' },
+  loginBtn: { height: 44, borderRadius: 12, paddingHorizontal: 24, backgroundColor: EL_BLUE, alignItems: 'center', justifyContent: 'center' },
+  loginBtnText: { fontSize: 14, fontFamily: fonts.bold, color: '#fff' },
   steps: { flexDirection: 'row', gap: 8 },
   step: {
-    flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10,
+    flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 6, paddingHorizontal: 8,
     borderRadius: 10, borderWidth: 1, borderColor: '#eef0f3', backgroundColor: '#fff',
   },
-  stepActive: { backgroundColor: '#f2f6fc', borderColor: '#cfdcf0' },
-  stepDot: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  stepLetter: { fontSize: 11, fontFamily: fonts.bold, includeFontPadding: false },
-  stepTitle: { fontSize: 13, fontFamily: fonts.semibold },
-  stepSub: { fontSize: 11, color: MUTED, fontFamily: fonts.regular, marginTop: 1 },
+  stepActive: { backgroundColor: '#eef3fb', borderColor: '#cfdcf0' },
+  stepDot: { width: 22, height: 22, borderRadius: 11, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  stepLetter: { fontSize: 11, fontFamily: fonts.extrabold, includeFontPadding: false },
+  stepTitle: { fontSize: 13, fontFamily: fonts.bold },
+  stepSub: { fontSize: 11, color: MUTED, fontFamily: fonts.medium },
   loading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 16 },
   muted: { fontSize: 12, color: MUTED, fontFamily: fonts.regular },
   stats: { flexDirection: 'row', gap: 6 },
-  stat: { flex: 1, borderWidth: 1, borderColor: BORDER, borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6, backgroundColor: '#fff' },
-  statLabel: { fontSize: 10, color: MUTED, fontFamily: fonts.regular },
-  statValue: { fontSize: 13, fontFamily: fonts.bold, color: DARK, marginTop: 1 },
-  climb: { marginTop: 8, fontSize: 11.5, color: MUTED, fontFamily: fonts.regular },
-  climbValue: { color: DARK, fontFamily: fonts.semibold },
-  readoutRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 8, marginBottom: 6 },
-  readout: { flex: 1, fontSize: 11, color: MUTED, fontFamily: fonts.regular },
-  badge: { fontSize: 11, fontFamily: fonts.semibold, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
-  summary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 16, paddingTop: 2 },
-  summaryText: { flex: 1, fontSize: 13, fontFamily: fonts.semibold, color: DARK },
-  locked: {
-    alignItems: 'center', paddingVertical: 22, paddingHorizontal: 16, borderRadius: 12, overflow: 'hidden',
-    backgroundColor: '#f7f9fc', marginTop: 4,
+  stat: { flex: 1, minWidth: 0, borderWidth: 1, borderColor: BORDER, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 5, backgroundColor: '#fff' },
+  statLabel: { fontSize: 11, color: MUTED, fontFamily: fonts.semibold },
+  statValue: { fontSize: 13, fontFamily: fonts.extrabold, color: DARK },
+  chartBlock: { gap: 4 },
+  readoutRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  readout: { flex: 1, fontSize: 11, color: MUTED, fontFamily: fonts.bold },
+  badge: { fontSize: 11, fontFamily: fonts.bold, paddingHorizontal: 7, paddingVertical: 1, borderRadius: 999, overflow: 'hidden' },
+  summary: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingTop: 8 },
+  summaryText: { flex: 1, fontSize: 13, fontFamily: fonts.bold, color: DARK },
+  summaryBadge: { paddingVertical: 2 },
+  dot: { color: '#c3c8d0' },
+  locked: { height: 132, borderRadius: 10, overflow: 'hidden', backgroundColor: '#f7f9fc' },
+  faint: { position: 'absolute', left: 0, right: 0, top: 16, bottom: 0, opacity: 0.8 },
+  lockedOverlay: {
+    position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(255,255,255,0.55)',
+    alignItems: 'center', justifyContent: 'center', gap: 4, paddingHorizontal: 16,
   },
-  lockedTitle: { fontSize: 15, fontFamily: fonts.bold, color: DARK },
-  lockedText: { fontSize: 12, color: MUTED, fontFamily: fonts.regular, marginTop: 4, textAlign: 'center' },
-  upgradeBtn: { marginTop: 14, backgroundColor: UPGRADE_RED, borderRadius: 10, paddingHorizontal: 26, paddingVertical: 10 },
+  lockedTitle: { fontSize: 15, fontFamily: fonts.extrabold, color: DARK, textAlign: 'center' },
+  lockedText: { fontSize: 12, color: '#4a5260', fontFamily: fonts.regular, textAlign: 'center' },
+  upgradeBtn: { marginTop: 4, height: 44, borderRadius: 12, paddingHorizontal: 20, backgroundColor: UPGRADE_RED, justifyContent: 'center' },
   upgradeText: { fontSize: 14, fontFamily: fonts.bold, color: '#fff' },
-  errorBox: { alignItems: 'center', paddingVertical: 18, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#fdf3f3', marginTop: 4 },
+  errorBox: { alignItems: 'center', paddingVertical: 18, paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#fdf3f3' },
   errorTitle: { fontSize: 14, fontFamily: fonts.semibold, color: '#c01010' },
+  errorText: { fontSize: 12, color: MUTED, fontFamily: fonts.regular, marginTop: 4, textAlign: 'center' },
 });

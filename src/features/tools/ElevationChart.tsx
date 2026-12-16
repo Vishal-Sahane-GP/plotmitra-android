@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { type LayoutChangeEvent, StyleSheet, Text, View } from 'react-native';
-import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop } from 'react-native-svg';
+import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { fonts } from '@/lib/fonts';
 
 export type ElevPoint = { distance: number; elevation: number };   // distance in metres
@@ -15,7 +15,7 @@ export const fmtDist = (m: number) => (m >= 1000 ? `${(m / 1000).toFixed(2)} km`
  * Elevation profile as in PlotMitra Prototype v2: blue line over a light-blue area, dashed guide lines,
  * "▲ highest" / "▼ lowest" labels, and an A … B distance row under it. Drag a finger across it to scrub.
  */
-export function ElevationChart({ data, height = 96, onScrub }: {
+export function ElevationChart({ data, height = 84, onScrub }: {
   data: ElevPoint[]; height?: number; onScrub?: (index: number | null) => void;
 }) {
   const [width, setWidth] = useState(0);
@@ -63,26 +63,20 @@ export function ElevationChart({ data, height = 96, onScrub }: {
       >
         {width > 0 && data.length > 1 && (
           <Svg width={width} height={height}>
-            <Defs>
-              <LinearGradient id="elevBlue" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0" stopColor={EL_BLUE} stopOpacity={0.16} />
-                <Stop offset="1" stopColor={EL_BLUE} stopOpacity={0.05} />
-              </LinearGradient>
-            </Defs>
             {[0.25, 0.5, 0.75].map((t) => (
-              <Line key={t} x1={0} x2={width} y1={height * t} y2={height * t} stroke="#dfe5ee" strokeWidth={1} strokeDasharray="3 4" />
+              <Line key={t} x1={0} x2={width} y1={height * t} y2={height * t} stroke="#e6e9ee" strokeWidth={1} strokeDasharray="3 3" />
             ))}
-            <Path d={area} fill="url(#elevBlue)" />
+            <Path d={area} fill="rgba(0,74,173,0.12)" />
             <Path d={line} stroke={EL_BLUE} strokeWidth={2} fill="none" strokeLinejoin="round" strokeLinecap="round" />
             {a && (
               <>
-                <Line x1={x(a.distance)} x2={x(a.distance)} y1={0} y2={height} stroke={EL_BLUE} strokeWidth={1} strokeDasharray="3 3" />
-                <Circle cx={x(a.distance)} cy={y(a.elevation)} r={5} fill="#fff" stroke={EL_BLUE} strokeWidth={2.5} />
+                <Line x1={x(a.distance)} x2={x(a.distance)} y1={0} y2={height} stroke={EL_BLUE} strokeWidth={1.5} />
+                <Circle cx={x(a.distance)} cy={y(a.elevation)} r={4.5} fill="#fff" stroke={EL_BLUE} strokeWidth={3} />
               </>
             )}
           </Svg>
         )}
-        {width > 0 && data.length > 1 && !a && (
+        {width > 0 && data.length > 1 && (
           <>
             <Text pointerEvents="none" style={[s.peak, s.high, { left: labelLeft(highI), top: Math.max(0, y(elevs[highI]) - 18) }]}>
               ▲ {Math.round(elevs[highI])} m
@@ -91,12 +85,6 @@ export function ElevationChart({ data, height = 96, onScrub }: {
               ▼ {Math.round(elevs[lowI])} m
             </Text>
           </>
-        )}
-        {a && width > 0 && (
-          <Text pointerEvents="none"
-            style={[s.scrubChip, { left: Math.min(Math.max(0, x(a.distance) - 26), Math.max(0, width - 52)), top: Math.max(0, y(a.elevation) - 26) }]}>
-            {Math.round(a.elevation)} m
-          </Text>
         )}
       </View>
       {/* A … B */}
@@ -116,16 +104,12 @@ export function ElevationChart({ data, height = 96, onScrub }: {
 
 const s = StyleSheet.create({
   chart: { backgroundColor: '#f7f9fc', borderRadius: 8, overflow: 'hidden' },
-  peak: { position: 'absolute', fontSize: 10, fontFamily: fonts.bold, transform: [{ translateX: -24 }] },
+  peak: { position: 'absolute', fontSize: 11, fontFamily: fonts.bold, transform: [{ translateX: -24 }] },
   high: { color: EL_BLUE },
   low: { color: '#4a5260' },
-  scrubChip: {
-    position: 'absolute', width: 52, textAlign: 'center', fontSize: 10, fontFamily: fonts.bold, color: '#fff',
-    backgroundColor: EL_BLUE, borderRadius: 6, paddingVertical: 2, overflow: 'hidden',
-  },
-  axis: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 6 },
+  axis: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 },
   axisSide: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   badge: { width: 18, height: 18, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
-  badgeText: { fontSize: 10, fontFamily: fonts.bold, color: '#fff', includeFontPadding: false },
-  axisText: { fontSize: 11, fontFamily: fonts.regular, color: '#4a5260' },
+  badgeText: { fontSize: 10, fontFamily: fonts.extrabold, color: '#fff', includeFontPadding: false },
+  axisText: { fontSize: 11, fontFamily: fonts.semibold, color: '#6b7380' },
 });

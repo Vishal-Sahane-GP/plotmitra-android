@@ -1,6 +1,6 @@
-import { forwardRef, useImperativeHandle, useRef, useState } from 'react';
+import { forwardRef, useImperativeHandle, useRef } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View, type TextInputInstance } from 'react-native';
-import { BRAND_BLUE, OTP_LENGTH } from '@/lib/config';
+import { OTP_LENGTH } from '@/lib/config';
 import { fonts } from '@/lib/fonts';
 
 export type OtpInputHandle = { focus: () => void; clear: () => void };
@@ -24,7 +24,6 @@ export const OtpInput = forwardRef<OtpInputHandle, Props>(function OtpInput(
   ref,
 ) {
   const input = useRef<TextInputInstance>(null);
-  const [focused, setFocused] = useState(false);
 
   useImperativeHandle(ref, () => ({
     focus: () => input.current?.focus(),
@@ -41,7 +40,9 @@ export const OtpInput = forwardRef<OtpInputHandle, Props>(function OtpInput(
     <Pressable onPress={() => input.current?.focus()} accessibilityLabel={`${OTP_LENGTH}-digit code`}>
       <View style={styles.row}>
         {Array.from({ length: OTP_LENGTH }, (_, i) => {
-          const active = focused && (i === value.length || (i === OTP_LENGTH - 1 && value.length === OTP_LENGTH));
+          // Design: the next box to fill (the last one once all are filled) is always highlighted;
+          // on an error every box is 1px red
+          const active = !error && i === Math.min(value.length, OTP_LENGTH - 1);
           return (
             <View
               key={i}
@@ -56,8 +57,6 @@ export const OtpInput = forwardRef<OtpInputHandle, Props>(function OtpInput(
         ref={input}
         value={value}
         onChangeText={handleChange}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
         keyboardType="number-pad"
         autoComplete="sms-otp"
         textContentType="oneTimeCode"
@@ -77,14 +76,14 @@ const styles = StyleSheet.create({
     height: 56,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#d1d5db',
+    borderColor: '#d9dde3',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#fff',
   },
-  boxActive: { borderColor: BRAND_BLUE, borderWidth: 2 },
-  boxError: { borderColor: '#ef4444' },
-  digit: { fontSize: 24, fontFamily: fonts.semibold, color: '#111827' },
+  boxActive: { borderColor: '#004aad', borderWidth: 2 },
+  boxError: { borderColor: '#e3262d' },
+  digit: { fontSize: 24, fontFamily: fonts.semibold, color: '#14181f' },
   // Kept on screen (not display:none) so focus and autofill still work
   hidden: { position: 'absolute', width: 1, height: 1, opacity: 0 },
 });

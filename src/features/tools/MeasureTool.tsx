@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Clipboard from 'expo-clipboard';
-import Svg, { Path } from 'react-native-svg';
+import Svg, { Circle, Path, Polygon, Rect } from 'react-native-svg';
 import { area as turfArea, distance as turfDistance, midpoint, point, polygon } from '@turf/turf';
-import { ChevronDown, Copy, Share2, Undo2, X } from 'lucide-react-native';
+import { ChevronDown, X } from 'lucide-react-native';
 import { Sheet } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
 import { useMapState } from '@/map/MapContext';
@@ -47,6 +47,9 @@ export function MeasureTool() {
   const [unitsOpen, setUnitsOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [sheetH, setSheetH] = useState(0);
+  // Where the unit chip's top sits inside the sheet, so the unit menu can open just above it
+  const [rowY, setRowY] = useState(0);
+  const [chipY, setChipY] = useState(0);
   // Opened from Land Insights ("Draw an area"): Area mode, and "Check this area" once done
   const [forInsights, setForInsights] = useState(false);
   useEffect(() => events.measureForInsights.on(() => {
@@ -148,8 +151,11 @@ export function MeasureTool() {
   const startNew = () => { setPoints([]); setFinished(false); setUnitsOpen(false); };
   // Back to Land Insights with this shape ("Custom area · <value>")
   const checkArea = () => events.checkArea.emit({ pts: points, label: value });
-  const showCheck = forInsights && isArea && closed;
-  const copy = async () => { await Clipboard.setStringAsync(value); setToast(`Copied: ${value}`); };
+  const showCheck = isArea && closed;
+  const copy = async () => {
+    try { await Clipboard.setStringAsync(value); } catch { return; }
+    setToast(`Copied: ${value}`);
+  };
   const share = () => {
     const msg = isArea ? `Area: ${value} (perimeter ${fmtDistance(calc.totalKm)})` : `Distance: ${value}`;
     Share.share({ message: msg }).catch(() => {});
@@ -162,36 +168,37 @@ export function MeasureTool() {
           <Text style={s.toast}>{toast}</Text>
         </View>
       )}
-      <Sheet visible={open} onClose={close} bottom={0} backdrop={false} zIndex={60} elevation={20} onHeight={setSheetH}
-        style={{ borderTopLeftRadius: 16, borderTopRightRadius: 16, borderTopWidth: 1, borderColor: '#eef0f3', backgroundColor: '#fff' }}>
-        <View style={[s.body, { paddingBottom: 14 + insets.bottom }]}>
+      <Sheet visible={open} onClose={close} swipe bottom={0} backdrop={false} zIndex={60} elevation={20} onHeight={setSheetH}
+        style={s.sheet}>
+        <View style={[s.body, { paddingBottom: 12 + insets.bottom }]}>
           {/* Distance / Area switch, × on its right */}
           <View style={s.topRow}>
             <View style={s.segment}>
               <ModeTab label="Distance" on={!isArea} onPress={() => pickMode('dist')} d="M3 17 17 3M7 17l-2-2M11 13l-2-2M15 9l-2-2" />
               <ModeTab label="Area" on={isArea} onPress={() => pickMode('area')} d="M4 6l14-2 2 14-14 2z" />
             </View>
-            <Pressable onPress={close} hitSlop={8} accessibilityLabel="Close" style={({ pressed }) => [s.close, pressed && { opacity: 0.8 }]}>
-              <X size={16} color="#fff" strokeWidth={2.6} />
+            <Pressable onPress={close} hitSlop={8} accessibilityLabel="Close" style={({ pressed }) => [s.close, pressed && { backgroundColor: '#e6e9ee' }]}>
+              <X size={14} color="#4a5260" strokeWidth={2.6} />
             </Pressable>
           </View>
 
           {/* Result, or the next-step hint */}
           {hasVal ? (
-            <View style={s.resultRow}>
-              <View style={{ flexShrink: 1 }}>
+            <View style={s.resultRow} onLayout={(e) => setRowY(e.nativeEvent.layout.y)}>
+              <View style={s.textCol}>
                 <Text style={s.value} numberOfLines={1}>{value}</Text>
                 <Text style={s.sub}>{sub}</Text>
               </View>
               <Pressable onPress={() => setUnitsOpen((o) => !o)} hitSlop={6} accessibilityLabel="Change unit"
-                style={({ pressed }) => [s.unitChip, pressed && { backgroundColor: '#e6eefa' }]}>
+                onLayout={(e) => setChipY(e.nativeEvent.layout.y)}
+                style={({ pressed }) => [s.unitChip, pressed && { backgroundColor: '#f1f6fd' }]}>
                 <Text style={s.unitChipText}>{unitLabel}</Text>
-                <ChevronDown size={13} color={BLUE} strokeWidth={2.6} style={unitsOpen ? { transform: [{ rotate: '180deg' }] } : undefined} />
+                <ChevronDown size={12} color={BLUE} strokeWidth={2.6} style={unitsOpen ? { transform: [{ rotate: '180deg' }] } : undefined} />
               </Pressable>
             </View>
           ) : (
             <View style={s.hintRow}>
-              <View style={{ flex: 1 }}>
+              <View style={s.textCol}>
                 <Text style={s.hint}>{hint}</Text>
                 <Text style={s.sub}>{hintSub}</Text>
               </View>
@@ -199,28 +206,12 @@ export function MeasureTool() {
               {n === 0 && plotRing && (
                 <Pressable onPress={applyPlot} hitSlop={6} accessibilityLabel={`Measure ${plotRing.label}`}
                   style={({ pressed }) => [s.plotChip, pressed && { backgroundColor: '#f1f6fd' }]}>
-                  <View style={s.plotIcon} />
+                  <Svg width={12} height={12} viewBox="0 0 24 24">
+                    <Polygon points="4,6 18,4 20,18 6,20" fill="#ffce10" stroke={BLUE} strokeWidth={2} />
+                  </Svg>
                   <Text style={s.plotChipText} numberOfLines={1}>Measure {plotRing.label}</Text>
                 </Pressable>
               )}
-            </View>
-          )}
-
-          {/* Unit list */}
-          {unitsOpen && hasVal && (
-            <View style={s.units}>
-              {units.map(([label], i) => {
-                const on = i === ui;
-                return (
-                  <Pressable key={label} onPress={() => { setUnitIdx(i); setUnitsOpen(false); }}
-                    style={[s.unitOpt, { borderColor: on ? BLUE : '#e6e9ee', backgroundColor: on ? '#f1f6fd' : 'transparent' }]}>
-                    <View style={[s.ring, { borderColor: on ? BLUE : '#b8c0cc' }]}>
-                      <View style={[s.ringDot, { backgroundColor: on ? BLUE : 'transparent' }]} />
-                    </View>
-                    <Text style={[s.unitOptText, { color: on ? BLUE : '#374151' }]}>{label}</Text>
-                  </Pressable>
-                );
-              })}
             </View>
           )}
 
@@ -229,34 +220,63 @@ export function MeasureTool() {
             <View style={s.btnRow}>
               <Pressable onPress={undo} disabled={!canEdit} accessibilityLabel="Undo"
                 style={({ pressed }) => [s.btnOutline, s.undo, { opacity: canEdit ? 1 : 0.4 }, pressed && s.pressedOutline]}>
-                <Undo2 size={18} color="#374151" strokeWidth={2.2} />
+                <Svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke={BLUE} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                  <Path d="M9 14 4 9l5-5" />
+                  <Path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+                </Svg>
               </Pressable>
               <Pressable onPress={clear} disabled={!canEdit}
                 style={({ pressed }) => [s.btnOutline, { flex: 1, opacity: canEdit ? 1 : 0.4 }, pressed && s.pressedOutline]}>
                 <Text style={s.btnOutlineText}>Clear</Text>
               </Pressable>
               <Pressable onPress={done} disabled={!canDone}
-                style={({ pressed }) => [s.btnSolid, { flex: 1.4, backgroundColor: canDone ? BLUE : '#e8edf5' }, pressed && canDone && { opacity: 0.88 }]}>
-                <Text style={[s.btnSolidText, { color: canDone ? '#fff' : '#8a94a6' }]}>Done</Text>
+                style={({ pressed }) => [s.btnSolid, { flex: 1.4, backgroundColor: canDone ? BLUE : '#eef0f3' }, pressed && canDone && { opacity: 0.88 }]}>
+                <Text style={[s.btnSolidText, { color: canDone ? '#fff' : '#6b7380' }]}>Done</Text>
               </Pressable>
             </View>
           ) : (
             <View style={s.btnRow}>
               <Pressable onPress={copy} style={({ pressed }) => [s.btnOutline, s.iconBtn, pressed && s.pressedOutline]}>
-                <Copy size={15} color="#374151" strokeWidth={2.2} />
+                <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke={BLUE} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                  <Rect x={9} y={9} width={12} height={12} rx={2} />
+                  <Path d="M5 15V5a2 2 0 0 1 2-2h10" />
+                </Svg>
                 <Text style={s.btnOutlineText}>Copy</Text>
               </Pressable>
               <Pressable onPress={share} style={({ pressed }) => [s.btnOutline, s.iconBtn, pressed && s.pressedOutline]}>
-                <Share2 size={15} color="#374151" strokeWidth={2.2} />
+                <Svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke={BLUE} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+                  <Circle cx={18} cy={5} r={3} />
+                  <Circle cx={6} cy={12} r={3} />
+                  <Circle cx={18} cy={19} r={3} />
+                  <Path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4" />
+                </Svg>
                 <Text style={s.btnOutlineText}>Share</Text>
               </Pressable>
               <Pressable onPress={showCheck ? checkArea : startNew} style={({ pressed }) => [s.btnSolid, { flex: 1.6, backgroundColor: BLUE }, pressed && { opacity: 0.88 }]}>
-                <Text style={[s.btnSolidText, { color: '#fff' }]}>{showCheck ? 'Check this area' : 'New measurement'}</Text>
+                <Text style={[s.btnSolidText, { color: '#fff' }]}>{showCheck ? 'Check this land' : 'New measurement'}</Text>
               </Pressable>
             </View>
           )}
         </View>
       </Sheet>
+      {/* Unit menu: opens just above the unit chip (drawn outside the sheet so it is not clipped) */}
+      {open && unitsOpen && hasVal && sheetH > 0 && (
+        <View accessibilityRole="radiogroup" style={[s.unitMenu, { bottom: sheetH - (rowY + chipY) + 6 }]}>
+          {units.map(([label], i) => {
+            const on = i === ui;
+            return (
+              <Pressable key={label} accessibilityRole="radio" accessibilityState={{ checked: on }}
+                onPress={() => { setUnitIdx(i); setUnitsOpen(false); }}
+                style={({ pressed }) => [s.unitOpt, { backgroundColor: on ? '#eef3fb' : pressed ? '#f5f7fa' : 'transparent' }]}>
+                <View style={[s.ring, { borderColor: on ? BLUE : '#b8c0cc' }]}>
+                  <View style={[s.ringDot, { backgroundColor: on ? BLUE : 'transparent' }]} />
+                </View>
+                <Text style={[s.unitOptText, { color: on ? BLUE : '#374151' }]}>{label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
     </>
   );
 }
@@ -266,8 +286,8 @@ function ModeTab({ label, on, onPress, d }: { label: string; on: boolean; onPres
   const c = on ? BLUE : '#6b7380';
   return (
     <Pressable onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected: on }} style={[s.tab, on && s.tabOn]}>
-      <Svg width={14} height={14} viewBox="0 0 22 22" fill="none">
-        <Path d={d} stroke={c} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
+      <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">
+        <Path d={d} stroke={c} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" />
       </Svg>
       <Text style={[s.tabText, { color: c }]}>{label}</Text>
     </Pressable>
@@ -275,49 +295,52 @@ function ModeTab({ label, on, onPress, d }: { label: string; on: boolean; onPres
 }
 
 const s = StyleSheet.create({
-  body: { paddingHorizontal: 12, paddingTop: 12, gap: 12 },
+  sheet: {
+    borderTopLeftRadius: 20, borderTopRightRadius: 20, backgroundColor: '#fff',
+    boxShadow: '0px -6px 20px rgba(0,0,0,0.18)',
+  },
+  body: { paddingHorizontal: 12, paddingTop: 8, gap: 8 },
   topRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   segment: { flex: 1, flexDirection: 'row', backgroundColor: '#f1f3f6', borderRadius: 10, padding: 3 },
-  tab: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 7, borderRadius: 8 },
-  tabOn: {
-    backgroundColor: '#fff', elevation: 2,
-    shadowColor: '#000', shadowOpacity: 0.12, shadowRadius: 3, shadowOffset: { width: 0, height: 1 },
-  },
-  tabText: { fontSize: 12, fontFamily: fonts.semibold },
-  close: { width: 30, height: 30, borderRadius: 15, backgroundColor: '#4b5563', alignItems: 'center', justifyContent: 'center' },
-  resultRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
-  value: { fontSize: 19, fontFamily: fonts.extrabold, color: '#14181f' },
-  sub: { fontSize: 11, fontFamily: fonts.regular, color: '#6b7380', marginTop: 1 },
-  hint: { fontSize: 15, fontFamily: fonts.bold, color: '#14181f' },
+  tab: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 28, borderRadius: 8 },
+  tabOn: { backgroundColor: '#fff', boxShadow: '0px 1px 3px rgba(0,0,0,0.12)' },
+  tabText: { fontSize: 12, fontFamily: fonts.bold },
+  close: { width: 32, height: 32, borderRadius: 16, backgroundColor: '#f1f3f6', alignItems: 'center', justifyContent: 'center' },
+  resultRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 40 },
+  textCol: { flex: 1, minWidth: 0, gap: 2 },
+  value: { fontSize: 20, lineHeight: 24, fontFamily: fonts.extrabold, color: '#14181f' },
+  sub: { fontSize: 12, fontFamily: fonts.medium, color: '#6b7380' },
+  hint: { fontSize: 14, fontFamily: fonts.bold, color: '#14181f' },
   unitChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6,
-    borderRadius: 999, borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#f1f6fd',
+    flexDirection: 'row', alignItems: 'center', gap: 4, height: 30, paddingLeft: 12, paddingRight: 8,
+    borderRadius: 999, borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#fff',
   },
-  unitChipText: { fontSize: 12, fontFamily: fonts.bold, color: BLUE },
-  units: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  unitOpt: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, borderWidth: 1 },
-  ring: { width: 14, height: 14, borderRadius: 7, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
-  ringDot: { width: 6, height: 6, borderRadius: 3 },
-  unitOptText: { fontSize: 12, fontFamily: fonts.semibold },
+  unitChipText: { fontSize: 12, fontFamily: fonts.extrabold, color: BLUE },
+  unitMenu: {
+    position: 'absolute', right: 12, width: 140, backgroundColor: '#fff', borderRadius: 12, padding: 4,
+    boxShadow: '0px 6px 20px rgba(0,0,0,0.2)', zIndex: 61, elevation: 24,
+  },
+  unitOpt: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 36, paddingHorizontal: 10, borderRadius: 8 },
+  ring: { width: 16, height: 16, borderRadius: 8, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  ringDot: { width: 8, height: 8, borderRadius: 4 },
+  unitOptText: { fontSize: 13, fontFamily: fonts.bold },
   btnRow: { flexDirection: 'row', gap: 8 },
   btnOutline: {
-    height: 42, borderRadius: 10, borderWidth: 1, borderColor: '#e6e9ee', backgroundColor: '#fff',
+    height: 44, borderRadius: 12, borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#fff',
     alignItems: 'center', justifyContent: 'center',
   },
-  pressedOutline: { backgroundColor: '#f5f7fa' },
-  undo: { width: 42 },
+  pressedOutline: { backgroundColor: '#f1f6fd' },
+  undo: { width: 44 },
   iconBtn: { flex: 1, flexDirection: 'row', gap: 6 },
-  btnOutlineText: { fontSize: 13, fontFamily: fonts.semibold, color: '#374151' },
-  btnSolid: { height: 42, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
-  btnSolidText: { fontSize: 13, fontFamily: fonts.bold },
-  hintRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  btnOutlineText: { fontSize: 12, fontFamily: fonts.bold, color: BLUE },
+  btnSolid: { height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  btnSolidText: { fontSize: 12, fontFamily: fonts.bold },
+  hintRow: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 40 },
   plotChip: {
-    flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '50%',
-    paddingHorizontal: 11, paddingVertical: 7, borderRadius: 999, borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#fff',
+    flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '50%', height: 30,
+    paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#fff',
   },
-  // Small plot shape, yellow like the selected plot's outline
-  plotIcon: { width: 11, height: 11, borderRadius: 2, backgroundColor: '#ffd400', borderWidth: 1.2, borderColor: '#a37f00' },
-  plotChipText: { flexShrink: 1, fontSize: 12, fontFamily: fonts.semibold, color: BLUE },
+  plotChipText: { flexShrink: 1, fontSize: 12, fontFamily: fonts.bold, color: BLUE },
   toastWrap: { position: 'absolute', left: 0, right: 0, alignItems: 'center', zIndex: 200, elevation: 30 },
   toast: {
     backgroundColor: '#14181f', color: '#fff', fontSize: 13, fontFamily: fonts.semibold,

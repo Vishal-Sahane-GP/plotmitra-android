@@ -29,7 +29,7 @@ import {
   type LayerVisibility,
   type VectorSourceDef,
 } from './layers';
-import { plotFilter, useMapState, type HighlightPlot, type ToolOverlay } from './MapContext';
+import { plotFilter, useMapState, type HighlightPlot, type LayoutShape, type ToolOverlay } from './MapContext';
 import { events } from '@/lib/events';
 import { X } from 'lucide-react-native';
 import { markPopupPress, popupPressedRecently } from '@/features/plot/ParcelMapPopup';
@@ -165,6 +165,31 @@ function OverlayLayers({ id, overlay }: { id: string; overlay: ToolOverlay | nul
   );
 }
 
+/** Sanctioned layouts (Land Insights "View on map", design): green fill 18%, white casing 5, green outline 2.5 */
+const LAYOUT_GREEN = '#16a34a';
+function LayoutLayers({ shapes }: { shapes: LayoutShape[] | null }) {
+  const data = useMemo<GeoJSON.FeatureCollection>(() => ({
+    type: 'FeatureCollection',
+    features: (shapes ?? []).map((l) => ({ type: 'Feature', properties: {}, geometry: l.geometry as GeoJSON.Geometry })),
+  }), [shapes]);
+  return (
+    <GeoJSONSource id="layouts" data={data}>
+      <Layer id="layouts-fill" type="fill" paint={{ 'fill-color': LAYOUT_GREEN, 'fill-opacity': 0.18 }} />
+      <Layer id="layouts-casing" type="line" layout={{ 'line-join': 'round' }} paint={{ 'line-color': '#ffffff', 'line-width': 5, 'line-opacity': 0.85 }} />
+      <Layer id="layouts-line" type="line" layout={{ 'line-join': 'round' }} paint={{ 'line-color': LAYOUT_GREEN, 'line-width': 2.5 }} />
+    </GeoJSONSource>
+  );
+}
+
+/** Where a layout's name goes: the middle of the corners of its largest ring (as the design: corners averaged) */
+export function layoutLabelAt(g: LayoutShape['geometry']): [number, number] | null {
+  const rings = g.type === 'Polygon' ? [g.coordinates[0]] : g.coordinates.map((p) => p[0]);
+  const ring = rings.filter(Boolean).sort((a, b) => b.length - a.length)[0];
+  if (!ring?.length) return null;
+  const pts = ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1] ? ring.slice(0, -1) : ring;
+  return [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
+}
+
 export const OVERLAY_IDS = ['kml', 'draw', 'measure', 'slope'] as const;
 
 type Props = {
@@ -186,6 +211,8 @@ export function PlotMap({ showUserLocation, variant = 'main', compareCameraRef, 
   const { token, headerReady, reload } = useTileAuth();
   const { isLoggedIn } = useAuth();
   const m = useMapState();
+  // design: DP / regional plan layers fully solid below zoom 14, the opacity slider's value (0.7 default) from 14
+  const dpOpacity = m.atDpZoom ? m.opacity : 1;
   const main = variant === 'main';
 
   // The native map methods (project, unproject, queryRenderedFeatures…) crash the app on Android with a
@@ -299,8 +326,8 @@ export function PlotMap({ showUserLocation, variant = 'main', compareCameraRef, 
           {/* DP (plu1) and RP vectors — left out of the compare copy, like the web's scissor clip */}
           {authed && main && (
             <>
-              <SourceLayers def={AUTH_SOURCES[0]} vis={vis} opacity={m.opacity} satellite={satellite} keySuffix={keySuffix} />
-              <SourceLayers def={AUTH_SOURCES[1]} vis={vis} opacity={m.opacity} satellite={satellite} keySuffix={keySuffix} />
+              <SourceLayers def={AUTH_SOURCES[0]} vis={vis} opacity={dpOpacity} satellite={satellite} keySuffix={keySuffix} />
+              <SourceLayers def={AUTH_SOURCES[1]} vis={vis} opacity={dpOpacity} satellite={satellite} keySuffix={keySuffix} />
             </>
           )}
 
@@ -310,21 +337,30 @@ export function PlotMap({ showUserLocation, variant = 'main', compareCameraRef, 
               {/* Below the plot boundaries, like the web app (added before all_features_fill) */}
               <Layer id="geoserver-dp-layer" type="raster" minzoom={15} beforeId="all_features_fill"
                 layout={{ visibility: m.dpVisible ? 'visible' : 'none' }}
-                paint={{ 'raster-opacity': m.opacity, 'raster-fade-duration': 300 }} />
+                paint={{ 'raster-opacity': dpOpacity, 'raster-fade-duration': 300 }} />
             </RasterSource>
           )}
 
           {authed && AUTH_SOURCES.slice(2).map((def) => (
-            <SourceLayers key={def.id} def={def} vis={vis} opacity={m.opacity} satellite={satellite} keySuffix={keySuffix}
+            <SourceLayers key={def.id} def={def} vis={vis} opacity={dpOpacity} satellite={satellite} keySuffix={keySuffix}
               // Download panel's picked plot, else the tapped plot (plot card), both as a blue outline
               highlight={def.id === 'all_features_source' && main
                 ? (m.highlightPlot ?? (m.tool === 'none' ? m.selectedShape?.plot ?? null : null)) : null} />
           ))}
           {/* Contours and tool overlays are re-keyed with the tile sources so that, when the
               sources remount after login, everything is re-added in this (top-most) order */}
-          <SourceLayers def={CONTOUR_SOURCE} vis={vis} opacity={m.opacity} satellite={satellite} keySuffix={keySuffix} />
+          <SourceLayers def={CONTOUR_SOURCE} vis={vis} opacity={dpOpacity} satellite={satellite} keySuffix={keySuffix} />
 
           {OVERLAY_IDS.map((id) => <OverlayLayers key={`${id}-${keySuffix}`} id={id} overlay={m.overlays[id] ?? null} />)}
+          {main && <LayoutLayers key={`layouts-${keySuffix}`} shapes={m.layoutShapes} />}
+          {main && m.layoutShapes?.map((l, i) => {
+            const at = layoutLabelAt(l.geometry);
+            return at && (
+              <Marker key={`lay-${i}`} id={`layout-name-${i}`} lngLat={at} anchor="center">
+                <View pointerEvents="none" style={styles.layoutName}><Text style={styles.layoutNameText} numberOfLines={1}>{l.name}</Text></View>
+              </Marker>
+            );
+          })}
 
           {/* Slope tool: arrow following the elevation chart (web SlopeTool hover marker) */}
           {m.overlays.slope?.arrow && (
@@ -410,9 +446,10 @@ export function PlotMap({ showUserLocation, variant = 'main', compareCameraRef, 
                     <Text style={styles.pinTitle} numberOfLines={1}>{m.searchMarker.title}</Text>
                     {!!m.searchMarker.subtitle && <Text style={styles.pinSub} numberOfLines={1}>{m.searchMarker.subtitle}</Text>}
                   </View>
-                  <View style={styles.pinClose}><X size={14} color="#4b5563" strokeWidth={2.5} /></View>
+                  <View style={styles.pinClose}><X size={11} color="#4b5563" strokeWidth={2.5} /></View>
                 </View>
-                <View style={[styles.pin, { backgroundColor: m.searchMarker.color }]} />
+                {/* Design: 14px dot, 3px white border, soft 6px halo in the dot's colour */}
+                <View style={[styles.pin, { backgroundColor: m.searchMarker.color, boxShadow: `0px 0px 0px 6px ${m.searchMarker.color}33` }]} />
               </View>
             </Marker>
           )}
@@ -424,6 +461,9 @@ export function PlotMap({ showUserLocation, variant = 'main', compareCameraRef, 
 }
 
 const styles = StyleSheet.create({
+  // Sanctioned layout's name on the map (design: #15803d, 11 bold white, 2/7, radius 6)
+  layoutName: { backgroundColor: '#15803d', borderRadius: 6, paddingHorizontal: 7, paddingVertical: 2, boxShadow: '0px 2px 6px rgba(0,0,0,0.25)' },
+  layoutNameText: { fontSize: 11, fontFamily: fonts.bold, color: '#fff' },
   highlightDot: {
     width: 14, height: 14, borderRadius: 7, backgroundColor: '#0b4aa2', borderWidth: 2.5, borderColor: '#fff',
     elevation: 4, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 3, shadowOffset: { width: 0, height: 1 },
@@ -433,17 +473,18 @@ const styles = StyleSheet.create({
     width: 16, height: 16, borderRadius: 8, backgroundColor: '#0b4aa2',
     borderWidth: 3, borderColor: '#fff', elevation: 4,
   },
-  pinWrap: { alignItems: 'center' },
+  // Design: white pill (name in blue) 4px above the dot; room around it so the dot's halo isn't cut off
+  pinWrap: { alignItems: 'center', gap: 4, padding: 6 },
   pinCard: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    backgroundColor: '#fff', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 8,
-    maxWidth: 240, elevation: 6, marginBottom: 6,
+    flexDirection: 'row', alignItems: 'center', gap: 6,
+    backgroundColor: '#fff', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4,
+    maxWidth: 240, boxShadow: '0px 4px 10px rgba(20,24,40,0.18)',
   },
   pinTexts: { flexShrink: 1 },
-  pinClose: { width: 24, height: 24, borderRadius: 12, backgroundColor: '#f1f3f6', alignItems: 'center', justifyContent: 'center' },
-  pinTitle: { fontSize: 13, fontWeight: '700', color: '#111827' },
+  pinClose: { width: 16, height: 16, borderRadius: 8, backgroundColor: '#f1f3f6', alignItems: 'center', justifyContent: 'center' },
+  pinTitle: { fontSize: 12, fontFamily: fonts.bold, color: '#004aad' },
   pinSub: { fontSize: 11, color: '#6b7280', marginTop: 2 },
-  pin: { width: 18, height: 18, borderRadius: 9, borderWidth: 3, borderColor: '#fff', elevation: 4 },
+  pin: { width: 14, height: 14, borderRadius: 7, borderWidth: 3, borderColor: '#fff' },
   abPin: {
     width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: '#fff', alignItems: 'center', justifyContent: 'center',
     elevation: 4, shadowColor: '#000', shadowOpacity: 0.25, shadowRadius: 3, shadowOffset: { width: 0, height: 1 },

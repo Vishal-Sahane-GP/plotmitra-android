@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
-import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { ChevronDown } from 'lucide-react-native';
 import { Gradient } from '@/components/Gradient';
+import { SkGroup, SkLine, Skel } from '@/components/Skeleton';
 import { fonts } from '@/lib/fonts';
 import { isLockError } from '@/lib/planRequest';
 import { useCachedRequest } from '@/lib/useCachedRequest';
@@ -31,12 +32,63 @@ function GradientButton({ label, onPress, style }: { label: string; onPress?: ()
   );
 }
 
-function Loading({ text }: { text: string }) {
+// Loading placeholders shaped like each panel's content (the app's skeleton style: #e3e8ef bars, 0.8 s fade)
+
+/** The "District · Taluka · Village · Gut" line */
+const LocSkel = () => <SkLine h={16} style={{ paddingHorizontal: 4 }}><Skel w="78%" h={7} r={4} /></SkLine>;
+
+/** Owners: the location line, then 3 owner rows (number, name, area and hissa badges) */
+function OwnersSkel() {
+  const rows: [`${number}%`, number][] = [['52%', 0], ['44%', 0.1], ['58%', 0.2]];
   return (
-    <View style={s.loading}>
-      <ActivityIndicator size="small" color="#0b4aa2" />
-      <Text style={s.muted}>{text}</Text>
-    </View>
+    <SkGroup style={{ gap: 8, paddingVertical: 4 }}>
+      <LocSkel />
+      <View style={{ gap: 4 }}>
+        {rows.map(([w, d], i) => (
+          <View key={i} style={s.ownerRow}>
+            <Skel w={16} h={16} r={8} d={d} />
+            <SkLine h={14} style={{ flex: 1 }}><Skel w={w} h={8} r={4} d={d + 0.1} /></SkLine>
+            <Skel w={38} h={13} r={7} d={d + 0.2} />
+            <Skel w={22} h={13} r={7} d={d + 0.3} />
+          </View>
+        ))}
+      </View>
+    </SkGroup>
+  );
+}
+
+/** Rates (under the real year row): the location line, then 3 rate cards (title, rates) */
+function RatesSkel() {
+  const cards: [`${number}%`, `${number}%`, number][] = [['36%', '84%', 0], ['44%', '70%', 0.1], ['30%', '78%', 0.2]];
+  return (
+    <SkGroup style={{ gap: 8 }}>
+      <LocSkel />
+      <View style={{ gap: 6 }}>
+        {cards.map(([a, b, d], i) => (
+          <View key={i} style={s.rateCard}>
+            <SkLine h={13}><Skel w={a} h={7} r={4} d={d} /></SkLine>
+            <SkLine h={14}><Skel w={b} h={8} r={4} d={d + 0.1} /></SkLine>
+          </View>
+        ))}
+      </View>
+    </SkGroup>
+  );
+}
+
+/** Affected layers: 3 layer rows (name, count badge, ⌄) */
+function RisksSkel() {
+  const rows: [`${number}%`, number][] = [['46%', 0], ['34%', 0.1], ['52%', 0.2]];
+  return (
+    <SkGroup style={{ gap: 6, marginVertical: 4 }}>
+      {rows.map(([w, d], i) => (
+        <View key={i} style={s.layer}>
+          <View style={s.layerHead}>
+            <SkLine h={14} style={{ flex: 1 }}><Skel w={w} h={7} r={4} d={d} /><Skel w={18} h={13} r={7} d={d + 0.1} /></SkLine>
+            <Skel w={10} h={8} r={3} d={d + 0.2} />
+          </View>
+        </View>
+      ))}
+    </SkGroup>
   );
 }
 
@@ -86,7 +138,7 @@ export function ClassicOwners({ info, onUpgrade }: { info: ParcelInfo | null; on
   const key = ownersKey(info);
   const { data, error, loading } = useCachedRequest<any>(key, () => fetchOwners(info!));
   if (!key) return <Empty>No data available</Empty>;
-  if (loading) return <Loading text="Fetching land records..." />;
+  if (loading) return <OwnersSkel />;
   if (error) {
     return isLockError(error)
       ? <Locked error={error} what="owner info" onUpgrade={onUpgrade} />
@@ -166,7 +218,7 @@ export function ClassicRates({ info, onUpgrade, year: yearProp, onYear }: {
 
   let body: ReactNode;
   if (!key) body = <Empty>No data available</Empty>;
-  else if (loading) body = <Loading text="Fetching rates..." />;
+  else if (loading) body = <RatesSkel />;
   else if (error) {
     body = isLockError(error)
       ? <Locked error={error} what="rates" onUpgrade={onUpgrade} />
@@ -228,7 +280,7 @@ export function ClassicRisks({ geometry, onUpgrade }: { geometry: Geometry | nul
   const { data, error, loading } = useCachedRequest<any>(key, () => fetchRisks(geometry!));
   const [expanded, setExpanded] = useState<number | null>(null);
   if (!key) return <Empty>No data available</Empty>;
-  if (loading) return <Loading text="Checking affected layers..." />;
+  if (loading) return <RisksSkel />;
   if (error) {
     return isLockError(error)
       ? <Locked error={error} what="affected layers" onUpgrade={onUpgrade} />
@@ -296,7 +348,6 @@ export function ClassicRisks({ geometry, onUpgrade }: { geometry: Geometry | nul
 }
 
 const s = StyleSheet.create({
-  loading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 20 },
   muted: { fontSize: 12, color: '#9ca3af', fontFamily: fonts.regular },
   small: { fontSize: 10, color: '#9ca3af', fontFamily: fonts.regular },
   state: { alignItems: 'center', gap: 6, paddingVertical: 12 },
