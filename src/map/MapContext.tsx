@@ -328,7 +328,10 @@ export function MapProvider({ children }: { children: ReactNode }) {
       }
       if (typeof s.dpVisible === 'boolean') setDpVisible_(s.dpVisible);
       if (typeof s.opacity === 'number' && s.opacity >= 0 && s.opacity <= 1) setOpacity(s.opacity);
-      if (isSessionFresh() && s.parcel?.coordinates) setSelectedParcel(s.parcel);
+      // Only real coordinates: the plot's dot is a native map marker, and a non-number position can crash it
+      const c = s.parcel?.coordinates;
+      const validCoords = !!c && Number.isFinite(c.lng) && Number.isFinite(c.lat) && Math.abs(c.lng) <= 180 && Math.abs(c.lat) <= 90;
+      if (isSessionFresh() && s.parcel && validCoords) setSelectedParcel(s.parcel);
     }
   }
   // Refs can't be written during render, so the restored camera reaches them right after that commit

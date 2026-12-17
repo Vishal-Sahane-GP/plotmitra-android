@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { ActivityIndicator, AppState, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import {
   Camera, GeoJSONSource, Layer, Map as MapLibre, RasterSource, VectorSource, type CameraRef, type MapRef,
 } from '@maplibre/maplibre-react-native';
@@ -86,6 +86,47 @@ export function GovernsMiniMap({ gov, parcel, onVillage, onTouching }: {
   const m = useMapState();
   const mapRef = useRef<MapRef | null>(null);
   const camRef = useRef<CameraRef | null>(null);
+
+  // Native map calls (project, queryRenderedFeatures, getZoom…) crash the app on Android (NullPointerException on
+  // the UI thread, see MapContext) when they reach a native map that is not ready, e.g. after the app was in the
+  // background. So they go only through guardedMap(), which works only while the map is live: from its first
+  // loaded map / drawn frame until the app leaves the foreground or this box unmounts.
+  const live = useRef(false);
+  const markLive = () => { if (mapRef.current) live.current = true; };
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  /** setTimeout that is cleared when the box unmounts */
+  const later = (fn: () => void, ms: number) => {
+    const t = setTimeout(() => { timers.current.delete(t); fn(); }, ms);
+    timers.current.add(t);
+  };
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => { if (st !== 'active') live.current = false; });
+    const pending = timers.current;
+    return () => {
+      live.current = false;
+      sub.remove();
+      pending.forEach(clearTimeout);
+      pending.clear();
+    };
+  }, []);
+  /** The map's methods, each checked for a live map right before it runs (throws otherwise: the callers catch) */
+  const guardedMap = () => {
+    if (!live.current || !mapRef.current) return null;
+    const call = <T,>(fn: (map: MapRef) => Promise<T>): Promise<T> => {
+      const map = mapRef.current;
+      if (!live.current || !map) return Promise.reject(new Error('map not ready'));
+      return fn(map);
+    };
+    return {
+      project: (c: Pt) => call((map) => map.project(c)),
+      unproject: (p: Pt) => call((map) => map.unproject(p)),
+      queryRenderedFeatures: ((...args: Parameters<MapRef['queryRenderedFeatures']>) =>
+        call((map) => map.queryRenderedFeatures(...args))) as MapRef['queryRenderedFeatures'],
+      getZoom: () => call((map) => map.getZoom()),
+      getCenter: () => call((map) => map.getCenter()),
+    };
+  };
+
   const b = gov.boundary;
   const { lng, lat } = parcel.coordinates;
   const center: Pt = [lng, lat];
@@ -185,7 +226,7 @@ export function GovernsMiniMap({ gov, parcel, onVillage, onTouching }: {
 
   /** Step 3: the boundary's name just inside its top-left corner, "Gut 260" centred under the plot; then show */
   const place = async (k: number) => {
-    const map = mapRef.current;
+    const map = guardedMap();
     if (!map) return;
     try {
       const W = boxW.current || 320;
@@ -207,12 +248,12 @@ export function GovernsMiniMap({ gov, parcel, onVillage, onTouching }: {
   const goTo = (next: typeof step.current, wait: number) => {
     step.current = next;
     stepAt.current = Date.now();
-    setTimeout(() => { runRef.current(); }, wait);
+    later(() => { runRef.current(); }, wait);
   };
 
   /** Steps fit / check / measure, run on each fully drawn frame (and after each camera change) until done */
   const run = async () => {
-    const map = mapRef.current;
+    const map = guardedMap();
     if (!map || step.current === 'done' || busy.current) return;
     // A frame from before the last camera change: wait for the next one (or the timer)
     if (Date.now() - stepAt.current < SETTLE_MS) return;
@@ -287,7 +328,7 @@ export function GovernsMiniMap({ gov, parcel, onVillage, onTouching }: {
       }
       // measure (once)
       step.current = 'done';
-      if (!hasRing) { setTimeout(() => place(1), 0); return; }
+      if (!hasRing) { later(() => place(1), 0); return; }
       const px = await Promise.all(ring!.map((p) => map.project(p)));
       const xs = px.map((p) => p[0]); const ys = px.map((p) => p[1]);
       const size = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
@@ -309,7 +350,7 @@ export function GovernsMiniMap({ gov, parcel, onVillage, onTouching }: {
       // The zoom at which the real gut reaches DOT_BELOW_PX across (it doubles with each zoom step)
       if (size > 0) setDotZoom((await map.getZoom()) + Math.log2(DOT_BELOW_PX / size));
       setScale(want);
-      setTimeout(() => place(want), SETTLE_MS);
+      later(() => place(want), SETTLE_MS);
     } catch {
       // Map gone, or the measuring failed: the gut at true size rather than nothing
       if (step.current === 'done') { setScale((v) => v ?? 1); setSettled(true); }
@@ -334,7 +375,9 @@ export function GovernsMiniMap({ gov, parcel, onVillage, onTouching }: {
         // Move and pinch / double-tap zoom once the view is ready; it always faces north, no tilt
         dragPan={settled} touchZoom={settled} doubleTapZoom={settled} touchRotate={false} touchPitch={false}
         onRegionWillChange={(e) => { if (settled && !moved && e.nativeEvent.userInteraction) setMoved(true); }}
-        onDidFinishRenderingFrameFully={run}
+        // Both come from a live native map: from then on its methods may be called (see guardedMap)
+        onDidFinishLoadingMap={markLive}
+        onDidFinishRenderingFrameFully={() => { markLive(); run(); }}
       >
         <Camera ref={camRef} initialViewState={{ center, zoom: startZoom }} minZoom={minZoom} maxZoom={MAX_ZOOM} />
         {/* Satellite imagery under the boundary (user's choice, 2026-12-16), the main map's satellite tiles */}

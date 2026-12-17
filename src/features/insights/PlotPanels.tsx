@@ -8,7 +8,7 @@ import { fonts } from '@/lib/fonts';
 import { isLockError } from '@/lib/planRequest';
 import { useCachedRequest } from '@/lib/useCachedRequest';
 import { usePopupRisen } from './PopupHost';
-import { fetchOwners, ownersKey, type LayoutsReply, type ParcelInfo, type SanctionedLayout } from './requests';
+import { fetchOwners, ownersKey, type BuildReply, type LayoutsReply, type ParcelInfo, type SanctionedLayout } from './requests';
 
 // What the selected plot's Land Insights cards show when opened (PlotMitra Prototype v2, design/design.html):
 // restrictions list, Ready Reckoner rates with year chips / tabs / an estimate, and the owners list.
@@ -331,13 +331,16 @@ export const hasOutline = (l: SanctionedLayout) => l.geometry?.type === 'Polygon
 /** design secPop "layout": one row per layout (name, FINAL / TENTATIVE, LP number, distance · plots · area · year, ⌄);
  *  opened: facts, amenities, "Sanctioned by …" and View on map; then Show all layouts on map and the source line.
  *  The map buttons show only for layouts with an outline. */
-export function LayoutsList({ data, loading, error, onUpgrade, onMap, onShowAll }: {
+export function LayoutsList({ data, loading, error, onUpgrade, onMap, onShowAll, onRetry }: {
   data?: LayoutsReply | null; loading: boolean; error?: string; onUpgrade?: () => void;
   onMap: (i: number) => void; onShowAll: () => void;
+  /** "Try again" after a failed load (no internet, server error) */
+  onRetry?: () => void;
 }) {
   const [openIdx, setOpenIdx] = useState<number | null>(null);
   if (loading) return <LayoutsSkel />;
-  if (error) return isLockError(error) ? <LockedBox error={error} what="sanctioned layouts" onUpgrade={onUpgrade} /> : <Note>Could not load layouts</Note>;
+  if (error) return isLockError(error) ? <LockedBox error={error} what="sanctioned layouts" onUpgrade={onUpgrade} />
+    : <LoadFailed what="layouts" onRetry={onRetry} />;
   const layouts = data?.layouts ?? [];
   const km = (data?.radius_m ?? 1000) / 1000;
   if (!layouts.length) return <Note>{`No sanctioned layouts found within ${km} km`}</Note>;
@@ -360,7 +363,10 @@ export function LayoutsList({ data, loading, error, onUpgrade, onMap, onShowAll 
                   <View style={s.layTitleRow}>
                     <Text style={s.layName} numberOfLines={1}>{l.name}</Text>
                     {!!l.status && (
-                      <Text style={[s.layStatus, fin ? { color: '#15803d', backgroundColor: '#eaf7ef' } : { color: '#9a5b00', backgroundColor: '#fff4e0' }]}>
+                      <Text style={[s.layStatus, l.status_color
+                        // The server's colour: text in it on a light tint of it (12%)
+                        ? { color: l.status_color, backgroundColor: `${l.status_color}1f` }
+                        : fin ? { color: '#15803d', backgroundColor: '#eaf7ef' } : { color: '#9a5b00', backgroundColor: '#fff4e0' }]}>
                         {String(l.status).toUpperCase()}
                       </Text>
                     )}
@@ -414,7 +420,53 @@ export function LayoutsList({ data, loading, error, onUpgrade, onMap, onShowAll 
           <Text style={s.layAllText}>Show all layouts on map</Text>
         </Pressable>
       )}
-      <Text style={s.laySource}>Source: PMRDA / Collector layout sanction records. Verify with the sanctioning authority before purchase.</Text>
+      {/* The server's note when it sends one; else the design's line */}
+      <Text style={s.laySource}>
+        {data?.source_note ?? 'Source: PMRDA / Collector layout sanction records. Verify with the sanctioning authority before purchase.'}
+      </Text>
+    </View>
+  );
+}
+
+/** "Could not load …" with Try again (a failed load: no internet or a server error) */
+function LoadFailed({ what, onRetry }: { what: string; onRetry?: () => void }) {
+  return (
+    <View style={{ gap: 8 }}>
+      <Note>{`Could not load ${what}. Check your internet and try again.`}</Note>
+      {!!onRetry && (
+        <Pressable onPress={onRetry} accessibilityRole="button" style={({ pressed }) => [s.layAllBtn, pressed && { backgroundColor: '#eef3fb' }]}>
+          <Text style={s.layAllText}>Try again</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+// ── What can I build here? ───────────────────────────────────────────────────────────────────────
+
+/** The server's answer as it comes: label / value cards (as the layout facts) and notes under them */
+export function BuildPanel({ data, loading, error, onUpgrade, onRetry }: {
+  data?: BuildReply | null; loading: boolean; error?: string; onUpgrade?: () => void; onRetry?: () => void;
+}) {
+  if (loading) return <LayoutsSkel />;
+  if (error) return isLockError(error) ? <LockedBox error={error} what="what you can build" onUpgrade={onUpgrade} />
+    : <LoadFailed what="building rules" onRetry={onRetry} />;
+  if (!data || (!data.items.length && !data.notes.length)) {
+    return data?.summary ? null : <Note>No building rules found for this plot</Note>;
+  }
+  return (
+    <View style={{ gap: 10 }}>
+      {data.items.length > 0 && (
+        <View style={s.layFacts}>
+          {data.items.map((f, j) => (
+            <View key={j} style={s.layFact}>
+              <Text style={s.layFactKey}>{f.label}</Text>
+              <Text style={s.layFactValue}>{f.value}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+      {data.notes.map((n, j) => <Text key={j} style={s.laySource}>{n}</Text>)}
     </View>
   );
 }

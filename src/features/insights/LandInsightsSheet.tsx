@@ -28,12 +28,12 @@ import { googleMapsLink } from '@/features/plot/ShareLocationCard';
 import { useSaveParcel } from '@/features/plot/useSaveParcel';
 import { ClassicOwners, ClassicRates, ClassicRisks, useZone } from './ClassicPanels';
 import {
-  AdvantagesList, estimate, fmtLakh, hasOutline, HeadSkel, isAdvantageHit, isRestrictionHit, LayoutsList, OwnersList, pickRate, RatesPanel, rateText,
-  RisksList, shortYear,
+  AdvantagesList, BuildPanel, estimate, fmtLakh, hasOutline, HeadSkel, isAdvantageHit, isRestrictionHit, LayoutsList, OwnersList, pickRate,
+  RatesPanel, rateText, RisksList, shortYear,
 } from './PlotPanels';
 import {
-  fetchLayouts, fetchOwnerCount, fetchRates, fetchRisks, financialYears, layoutsKey, ownerCountKey, ownersKey, parcelInfo, pointGeometry,
-  ratesKey, risksKey, type Geometry, type ParcelInfo, type SanctionedLayout,
+  buildKey, fetchBuild, fetchLayouts, fetchOwnerCount, fetchRates, fetchRisks, financialYears, isNotDeployed, layoutsKey, ownerCountKey,
+  ownersKey, parcelInfo, pointGeometry, ratesKey, risksKey, type BuildReply, type Geometry, type ParcelInfo, type SanctionedLayout,
 } from './requests';
 import { inDegrees, parseKml, type KmlFeature } from './kml';
 import { GovernsCard } from './GovernsCard';
@@ -108,8 +108,12 @@ export function LandInsightsSheet({ visible, onClose, onCloseKeepPlot, onHeight,
     });
     if (parcel) pts.push([parcel.coordinates.lng, parcel.coordinates.lat]);
     if (pts.length) {
-      const xs = pts.map((p) => p[0]); const ys = pts.map((p) => p[1]);
-      fitBounds([Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]);
+      // A plain loop, not Math.min(...xs): spreading a very detailed outline's corners overflows the stack
+      let west = Infinity, south = Infinity, east = -Infinity, north = -Infinity;
+      for (const [x, y] of pts) {
+        west = Math.min(west, x); east = Math.max(east, x); south = Math.min(south, y); north = Math.max(north, y);
+      }
+      fitBounds([west, south], [east, north]);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownLayouts, setLayoutShapes, fitBounds]);
@@ -591,9 +595,17 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
   const layCount = layouts.data?.layouts?.length ?? 0;
   const layKm = (layouts.data?.radius_m ?? 1000) / 1000;
   const layList = layouts.data?.layouts ?? [];
-  // No answer from the layouts server yet (backend to come): the row reads "Layouts" and the popup "Coming soon";
-  // once it answers, the count and the list show as before
-  const laySoon = !!layouts.error && !layoutsLocked;
+  // The endpoint isn't on the server yet (404): the row reads "Layouts" and the popup "Coming soon"; as soon as it is
+  // deployed the count and the list show by themselves. Any other failure (no internet, server error): "Not available"
+  // and the popup offers Try again.
+  const laySoon = !!layouts.error && !layoutsLocked && isNotDeployed(layouts.error);
+  const layFailed = !!layouts.error && !layoutsLocked && !laySoon;
+  // What can I build here? (backend build/permitted): "Coming soon" until the endpoint is deployed, then its answer
+  const build = useCachedRequest<BuildReply>(buildKey(geometry), () => fetchBuild(geometry));
+  const buildLocked = !!build.error && isLockError(build.error);
+  const buildSoon = !!build.error && !buildLocked && isNotDeployed(build.error);
+  const buildValue = buildLocked ? 'PRO' : buildSoon ? 'Coming soon' : build.error ? 'Not available'
+    : build.data ? (build.data.summary ?? (build.data.items.length || build.data.notes.length ? 'View' : 'No data')) : '';
   const toMap = (which: number | 'all') => { setOpen(null); onShowLayouts?.(layList, which); };
 
   // Restrictions
@@ -667,11 +679,11 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
       {/* design "Any advantages?": the layers tagged advantage / both from the same check as the restrictions */}
       <AdvantageBar loading={risks.loading} locked={riskLocked} failed={!!risks.error && !riskLocked}
         found={plusHits.length} hasData={!!risks.data} onOpen={() => setOpen('plus')} onUpgrade={upgrade} />
-      <InsightRow icon={House} title="What can I build here?" value="Coming soon" c="#92400e" bg="#fff6e6"
-        onPress={() => setOpen('build')} />
+      <InsightRow icon={House} title="What can I build here?" value={buildValue} c="#92400e" bg="#fff6e6"
+        locked={buildLocked} loading={build.loading} onPress={buildLocked ? upgrade : () => setOpen('build')} />
       {/* design: "3 layouts" (PRO when locked: opens the plans) */}
       <InsightRow icon={LayoutGrid} title="Nearby sanctioned layouts" c="#15803d" bg="#f0faf3"
-        value={layoutsLocked ? 'PRO' : laySoon ? 'Layouts' : layouts.data ? (layCount ? `${layCount} layout${layCount > 1 ? 's' : ''}` : 'No layouts') : ''}
+        value={layoutsLocked ? 'PRO' : laySoon ? 'Layouts' : layFailed ? 'Not available' : layouts.data ? (layCount ? `${layCount} layout${layCount > 1 ? 's' : ''}` : 'No layouts') : ''}
         loading={layouts.loading} onPress={layoutsLocked ? upgrade : () => setOpen('layout')} />
 
       <SectionSheet title="Any restrictions?" visible={open === 'risk'} onClose={() => setOpen(null)}>
@@ -712,13 +724,28 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
         {laySoon ? <View style={s.popHead}><Text style={s.popHeadValue}>Coming soon</Text></View> : (
         <View style={(layouts.loading || (!layouts.error && !!layouts.data)) && s.popBody}>
           <LayoutsList data={layouts.data} loading={layouts.loading} error={layouts.error} onUpgrade={upgrade}
-            onMap={(i) => toMap(i)} onShowAll={() => toMap('all')} />
+            onMap={(i) => toMap(i)} onShowAll={() => toMap('all')} onRetry={layouts.retry} />
         </View>
         )}
       </SectionSheet>
       <SectionSheet title="What can I build here?" visible={open === 'build'} onClose={() => setOpen(null)}>
-        <View style={s.popHead}><Text style={s.popHeadValue}>Coming soon</Text></View>
-        <View style={s.popBody}><Text style={s.popNote}>Permitted use & FSI for this plot will show here.</Text></View>
+        {/* Until the endpoint is deployed: "Coming soon" as before; then the server's answer */}
+        {buildSoon ? (
+          <>
+            <View style={s.popHead}><Text style={s.popHeadValue}>Coming soon</Text></View>
+            <View style={s.popBody}><Text style={s.popNote}>Permitted use & FSI for this plot will show here.</Text></View>
+          </>
+        ) : (
+          <>
+            {build.loading && <View style={s.popSkel}><HeadSkel a={[96, 0.3]} /></View>}
+            {!build.loading && !!build.data?.summary && (
+              <View style={s.popHead}><Text style={s.popHeadValue}>{build.data.summary}</Text></View>
+            )}
+            <View style={(build.loading || (!build.error && !!build.data?.summary)) && s.popBody}>
+              <BuildPanel data={build.data} loading={build.loading} error={build.error} onUpgrade={upgrade} onRetry={build.retry} />
+            </View>
+          </>
+        )}
       </SectionSheet>
       <SectionSheet title="Ready Reckoner rates" visible={open === 'rate'} onClose={() => setOpen(null)} scroll={false} fill>
         {/* userflow: "₹98.7 L  ₹2,350/m² · Open land · RR 2026-27", or "No rates  for RR 2026-27" */}

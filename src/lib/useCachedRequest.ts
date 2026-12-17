@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { errorCode } from './planRequest';
 
 type Entry = { data?: any; error?: string };
@@ -49,6 +49,14 @@ export function useCachedRequest<T>(key: string | null, fn: () => Promise<T>) {
     setState({ ...hit, loading: !!key && !hit });
   }
 
+  // retry(): asks again (a failed answer is never cached, so the effect below fetches it anew)
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => {
+    if (!key) return;
+    setState({ loading: true });
+    setAttempt((n) => n + 1);
+  }, [key]);
+
   useEffect(() => {
     if (!key) return;
     let alive = true;
@@ -69,7 +77,7 @@ export function useCachedRequest<T>(key: string | null, fn: () => Promise<T>) {
     return () => { alive = false; };
     // fn is recreated each render; the key identifies the request
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [key, attempt]);
 
-  return state as { data?: T; error?: string; loading: boolean };
+  return { ...(state as { data?: T; error?: string; loading: boolean }), retry };
 }
