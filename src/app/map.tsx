@@ -7,6 +7,7 @@ import { events, type CheckArea, type PlanPick } from '@/lib/events';
 import { useToast } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
 import { saveUserLocation } from '@/lib/userLocation';
+import { analytics } from '@/lib/analytics';
 import { takeRestoredSheets, updateSession } from '@/lib/session';
 import type { Bookmark } from '@/lib/bookmarks';
 import { PlotMap } from '@/map/PlotMap';
@@ -21,7 +22,7 @@ import { CompareSlider } from '@/features/tools/CompareSlider';
 import { Legend } from '@/features/tools/Legend';
 import { DownloadPanel } from '@/features/download/DownloadPanel';
 import { LandInsightsSheet } from '@/features/insights/LandInsightsSheet';
-import { ClassicBookmarksSheet } from '@/features/classic/ClassicSheets';
+import { SavedPlotsPage } from '@/features/saved/SavedPlotsPage';
 import { MapLayersSheet } from '@/features/layers/MapLayersSheet';
 import { AccountPage } from '@/features/account/AccountPage';
 import { ChatSheet } from '@/features/chat/ChatSheet';
@@ -101,10 +102,11 @@ export default function MapScreen() {
 
   // Pro users start with the restriction overlays switched on (plotmitrafront dp.jsx, after /auth/me).
   // Not Maharashtra Authorities: it stays off until the user switches it on in Map layers (user's choice, 2026-12-15).
+  // Not reported to analytics: the user didn't tap these.
   const isProUser = user?.plan_name === 'Pro';
   useEffect(() => {
     if (!isProUser) return;
-    (['redlineBlueline', 'congestedArea', 'hillStation', 'todZones', 'riverMh', 'waterbody'] as const).forEach((k) => m.setLayer(k, true));
+    (['redlineBlueline', 'congestedArea', 'hillStation', 'todZones', 'riverMh', 'waterbody'] as const).forEach((k) => m.setLayer(k, true, false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isProUser]);
 
@@ -147,15 +149,18 @@ export default function MapScreen() {
   const [lastParcel, setLastParcel] = useState<typeof m.selectedParcel>(null);
   // A tap on empty map (no gut) while the plot card shows: closes the card (the effect below unselects)
   const [dropParcel, setDropParcel] = useState<typeof m.selectedParcel>(null);
+  // A tap with no gut under it while Land Insights is closed: no sheet, a hint instead (effect below)
+  const [noGutTap, setNoGutTap] = useState<typeof m.selectedParcel>(null);
   if (m.selectedParcel !== lastParcel) {
     setLastParcel(m.selectedParcel);
     if (m.selectedParcel && !m.selectedParcel.gut && lastParcel?.gut && peekAllowed) {
       setDropParcel(m.selectedParcel);
     } else if (m.selectedParcel && !chat) {
       setDpSheet(false); setLegend(false);
-      // No plot card for these, so Land Insights opens as before: a tap with no gut under it (zone /
-      // authority of that point), or logged out without a gut. Logged out on a plot: login (effect below).
-      if (!m.selectedParcel.gut) setPdf(true);
+      // A tap with no gut under it (logged in or out): Land Insights no longer opens for that point, a hint shows
+      // and the point is unselected (user's choice, 2026-12-23). With Land Insights already open it stays as before.
+      // Logged out on a plot: login (effect below).
+      if (!m.selectedParcel.gut && !pdf) setNoGutTap(m.selectedParcel);
     }
   }
   // Logged out, a plot tapped: the login popup opens (design); after login the plot card shows for it
@@ -184,6 +189,12 @@ export default function MapScreen() {
     : m.tool === 'satellite' ? insets.bottom + 190
     : navH + 32;
   const toast = useToast(toastBottom);
+  useEffect(() => {
+    if (!noGutTap || m.selectedParcel !== noGutTap) return;
+    setSelectedParcel(null);
+    toast.show('Tap on a plot to see its details');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noGutTap, m.selectedParcel]);
   const [checkArea, setCheckArea] = useState<CheckArea | null>(null);
   // The area belongs to this opening of the sheet: cleared when it closes (same render, no effect)
   const [wasPdf, setWasPdf] = useState(pdf);
@@ -355,6 +366,11 @@ export default function MapScreen() {
     try { return await findGut(g, id); } finally { setFinding((f) => (f?.id === id ? null : f)); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [m]);
+  // Gut search: a "gut_search" event, as the web app (dp.jsx handleGutSelect, user's choice 2026-12-23): sent once when
+  // the lookup ends, never for a cancelled one. Found: the plot; not found: the searched gut and its point (no names)
+  const trackGut = (g: GutResult, parcel: typeof m.selectedParcel) =>
+    analytics.trackPlot('gut_search', parcel ?? { gut: g.gut, coordinates: { lng: g.lng, lat: g.lat } },
+      { found: !!parcel }, m.getZoom());
   const findGut = async (g: GutResult, id: number): Promise<boolean | null> => {
     m.setTool('none'); setLegend(false); setDpSheet(false);
     if (m.searchMarker && !m.searchMarker.pin) m.setSearchMarker(null);
@@ -372,11 +388,17 @@ export default function MapScreen() {
         const parcel = point ? await m.parcelAt(point, lngLat) : null;
         if (id !== gutReq.current) return null;
         // A searched gut shows the plot card, like a tap (user's choice, 2026-12-16); "Insights ›" opens Land Insights
-        if (parcel?.gut) { setPdf(false); m.setSelectedParcel(parcel); return true; }
+        if (parcel?.gut) {
+          setPdf(false); m.setSelectedParcel(parcel);
+          trackGut(g, parcel);
+          return true;
+        }
       }
       await wait(500);
     }
-    return id === gutReq.current ? false : null;
+    if (id !== gutReq.current) return null;
+    trackGut(g, null);
+    return false;
   };
 
   const activeTab: NavTab | null = pdf ? 'pdf' : dpSheet ? 'rasters' : downloadOpen ? 'download' : m.tool === 'slope' ? 'slope' : null;
@@ -484,9 +506,9 @@ export default function MapScreen() {
       {/* "Map layers" (DP Layers tab); Show legend closes it and opens the Legend */}
       <MapLayersSheet visible={dpSheet} onClose={() => setDpSheet(false)} onShowLegend={() => { setDpSheet(false); setLegend(true); }} />
       <ChatSheet visible={chat} parcel={m.selectedParcel} onClose={() => { setChat(false); m.setSelectedParcel(null); }} />
-      {/* ☰ → Account page (with My Properties); Saved plots / bookmark button → "My Bookmarks" sheet */}
+      {/* ☰ → Account page; Account's Saved plots row and the map's bookmark button → Saved plots page (on top of Account) */}
       <AccountPage visible={account} savedOpen={saved} onClose={() => setAccount(false)} onOpenSaved={() => setSaved(true)} />
-      <ClassicBookmarksSheet visible={saved} onClose={() => setSaved(false)} onSelect={selectBookmark} />
+      <SavedPlotsPage visible={saved} onBack={() => setSaved(false)} onSelect={selectBookmark} />
       </View>
       </View>
 

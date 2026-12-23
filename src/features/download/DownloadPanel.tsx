@@ -7,6 +7,7 @@ import { Check, X } from 'lucide-react-native';
 import { Sheet, useToast } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
+import { analytics } from '@/lib/analytics';
 import { hasSaveFolder, mimeOf, pickSaveFolder } from '@/lib/planRequest';
 import { isActivePro } from '@/lib/plans';
 import { useAuth } from '@/auth/AuthContext';
@@ -256,7 +257,11 @@ export function DownloadPanel() {
                       )}
                       {fj?.status === 'fail' && (
                         // design: one red line "Failed · Retry" (a plan lock: Upgrade instead)
-                        <Pressable onPress={() => (fj.locked ? upgrade() : downloadJob.retry(f.kind))} hitSlop={8} accessibilityRole="button">
+                        <Pressable onPress={() => {
+                          // Analytics (web: locked_tap download_<file>); only a file's own lock, not the panel's Upgrade
+                          if (fj.locked) { if (active) analytics.trackPlot('locked_tap', active.plot, { feature: `download_${f.kind}` }); upgrade(); }
+                          else downloadJob.retry(f.kind);
+                        }} hitSlop={8} accessibilityRole="button">
                           <Text style={[s.statusText, { color: PRO_RED }]}>{fj.locked ? 'Failed · Upgrade' : 'Failed · Retry'}</Text>
                         </Pressable>
                       )}

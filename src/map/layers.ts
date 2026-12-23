@@ -1,5 +1,7 @@
 // Map sources and layers — same definitions as plotmitrafront/src/3dcomponents/addLayers.js
 
+import { VOLTAGE_COLOR, VOLTAGE_KNOWN, VOLTAGE_TEXT, VOLTAGE_UNKNOWN } from './electricInfo';
+
 export const TILE_HOST = 'https://tiles.geopulsea.com';
 export const MAPTILER_KEY = 'Cvd4Fv6TK1BRKeenVDTd';
 export const GLYPHS = `https://api.maptiler.com/fonts/{fontstack}/{range}.pbf?key=${MAPTILER_KEY}`;
@@ -30,6 +32,10 @@ export type LayerVisibility = {
   riverMh: boolean;
   waterbody: boolean;
   authorities: boolean;
+  /** Electric Lines (HT): electric_layer buffers (Pro, off at start) */
+  htLines: boolean;
+  /** MIDC Industrial Area: midc_boundries (Pro, off at start) */
+  midc: boolean;
 };
 
 export const DEFAULT_VISIBILITY: LayerVisibility = {
@@ -44,11 +50,17 @@ export const DEFAULT_VISIBILITY: LayerVisibility = {
   riverMh: false,
   waterbody: false,
   authorities: false,
+  htLines: false,
+  midc: false,
 };
 
 export const OVERLAY_KEYS: (keyof LayerVisibility)[] = [
   'redlineBlueline', 'congestedArea', 'hillStation', 'todZones', 'riverMh', 'waterbody', 'authorities',
 ];
+
+/** MIDC Industrial Area overlay: its colour (map, layers sheet sample, legend) */
+export const MIDC_COLOR = '#E6007E'; // magenta: dashed outline, as on MIDC's own maps (web addLayers.js)
+const MIDC_LABEL_COLOR = '#B3001B'; // dark red area names
 
 // Maharashtra Authorities outline colour by category (addLayers.js)
 const AUTHORITIES_COLOR: any = ['match', ['get', 'category'],
@@ -229,6 +241,45 @@ export const OVERLAY_SOURCES: VectorSourceDef[] = [
     layers: [
       { id: 'authority_fill', type: 'fill', 'source-layer': 'authority', minzoom: 8, group: 'always',
         paint: { 'fill-color': '#000', 'fill-opacity': 0 } },
+    ],
+  },
+  // Electric lines (HT), as the web app (addLayers.js): electric_layer, the safety buffer around each high-tension
+  // line and tower. Same data as the restriction check's "Electric Line / Tower Buffer". Grey buffer fill; the
+  // outline and the "H-T Line · 132 kV" label in the voltage's colour (dashed teal when the voltage isn't known).
+  // The fill is also read on tap for the "Electric line zone" note (only while the layer is on, as on the web).
+  {
+    id: 'htlines_source', path: 'electric_layer', minzoom: 12, maxzoom: 22,
+    layers: [
+      { id: 'htlines', type: 'fill', 'source-layer': 'electric_layer', minzoom: 12, group: 'htLines',
+        paint: { 'fill-color': '#d1d5db', 'fill-opacity': 0.5 } },
+      { id: 'htlines_outline', type: 'line', 'source-layer': 'electric_layer', minzoom: 12, group: 'htLines',
+        filter: VOLTAGE_KNOWN,
+        paint: { 'line-color': VOLTAGE_COLOR, 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.5, 16, 2.5] } },
+      { id: 'htlines_outline_unknown', type: 'line', 'source-layer': 'electric_layer', minzoom: 12, group: 'htLines',
+        filter: VOLTAGE_UNKNOWN,
+        paint: { 'line-color': VOLTAGE_COLOR, 'line-dasharray': [3, 2], 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 1.5, 16, 2.5] } },
+      { id: 'htlines_labels', type: 'symbol', 'source-layer': 'electric_layer', minzoom: 12, group: 'htLines',
+        filter: ['!=', ['to-string', ['get', 'voltage']], ''],
+        layout: {
+          'symbol-placement': 'line', 'symbol-spacing': 350, 'text-font': TEXT_FONT, 'text-size': 11,
+          // Volts in the data are shown in kV: 132000 → "H-T Line · 132 kV"
+          'text-field': ['concat', 'H-T Line · ', VOLTAGE_TEXT],
+        },
+        paint: { 'text-color': VOLTAGE_COLOR, 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 } },
+    ],
+  },
+  // MIDC Industrial Area, as the web app: overlays.midc_boundries (ia_name, midccode, midc_area). Magenta with a dashed
+  // outline; the dash tells it apart from the RP's solid purple "MIDC" zone and the Maharashtra Authorities outline.
+  {
+    id: 'midc_source', path: 'midc_boundries', minzoom: 10, maxzoom: 22,
+    layers: [
+      // Boundary only, no fill (user's choice, 2026-12-23)
+      { id: 'midc_outline', type: 'line', 'source-layer': 'midc_boundries', minzoom: 10, group: 'midc',
+        paint: { 'line-color': MIDC_COLOR, 'line-dasharray': [3, 1.5], 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 16, 3] } },
+      { id: 'midc_labels', type: 'symbol', 'source-layer': 'midc_boundries', minzoom: 12, group: 'midc',
+        filter: ['!=', ['to-string', ['get', 'ia_name']], ''],
+        layout: { 'text-field': ['to-string', ['get', 'ia_name']], 'text-font': TEXT_FONT, 'text-size': 11, 'text-max-width': 10 },
+        paint: { 'text-color': MIDC_LABEL_COLOR, 'text-halo-color': '#ffffff', 'text-halo-width': 1.5 } },
     ],
   },
   // Drawn last so it sits on top (web moves it to the top after adding)

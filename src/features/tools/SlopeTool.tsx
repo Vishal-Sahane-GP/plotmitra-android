@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { bearing as turfBearing, distance as turfDistance, point } from '@turf/turf';
 import Svg, { Line, Path } from 'react-native-svg';
 import { ChevronDown, X } from 'lucide-react-native';
 import { Sheet } from '@/components/ui';
+import { SkGroup, SkLine, Skel } from '@/components/Skeleton';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
+import { analytics } from '@/lib/analytics';
 import { errorCode, planJson } from '@/lib/planRequest';
 import { useAuth } from '@/auth/AuthContext';
 import { useMapState } from '@/map/MapContext';
@@ -136,7 +138,8 @@ export function SlopeTool() {
 
   const close = () => m.setTool('none');
   const toggle = () => setCollapsed((c) => !c);
-  const upgrade = () => events.openPayment.emit('basic');
+  // Analytics, as the web app (dp.jsx): locked_tap "Slope and elevation"
+  const upgrade = () => { analytics.trackEvent('locked_tap', 'interaction', 'Slope and elevation', { feature: 'slope' }); events.openPayment.emit('basic'); };
   const login = () => { close(); events.openLogin.emit(); };
 
   // ── Figures ──
@@ -217,9 +220,7 @@ export function SlopeTool() {
                   <Step letter="B" color={EL_RED} title="Tap end point" state={pts.length === 1 ? 'active' : 'waiting'} />
                 </View>
               )}
-              {loading && (
-                <View style={s.loading}><ActivityIndicator size="small" color={EL_BLUE} /><Text style={s.muted}>Fetching elevation...</Text></View>
-              )}
+              {loading && <SlopeSkel />}
               {hasResult && (
                 <>
                   <View style={s.stats}>
@@ -279,6 +280,26 @@ function Step({ letter, color, title, state }: { letter: string; color: string; 
         <Text style={s.stepSub} numberOfLines={2}>{done ? 'Point set' : act ? 'Tap anywhere on the map' : 'After point A'}</Text>
       </View>
     </View>
+  );
+}
+
+/** While the elevation loads: the result's shape in skeleton — four stat boxes, the readout line and the chart (84) */
+function SlopeSkel() {
+  return (
+    <SkGroup style={{ gap: 10 }}>
+      <View style={s.stats}>
+        {[0, 0.1, 0.2, 0.3].map((d) => (
+          <View key={d} style={[s.stat, { gap: 6, paddingVertical: 7 }]}>
+            <Skel w="60%" h={8} r={4} d={d} />
+            <Skel w="80%" h={11} r={5} d={d + 0.1} />
+          </View>
+        ))}
+      </View>
+      <View style={s.chartBlock}>
+        <SkLine h={17} style={{ justifyContent: 'space-between' }}><Skel w="52%" h={8} r={4} d={0.2} /><Skel w={56} h={14} r={7} d={0.3} /></SkLine>
+        <Skel w="100%" h={84} r={8} d={0.1} />
+      </View>
+    </SkGroup>
   );
 }
 

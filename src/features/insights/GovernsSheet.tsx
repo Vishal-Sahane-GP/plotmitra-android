@@ -6,7 +6,7 @@ import { fonts } from '@/lib/fonts';
 import type { Governance } from '@/lib/governance';
 import type { Parcel } from '@/lib/types';
 import { GovernsMiniMap } from './GovernsMiniMap';
-import { DragZone, usePopupSlot } from './PopupHost';
+import { usePopupSlot } from './PopupHost';
 
 /**
  * "Who governs this land?" sheet (PlotMitra Prototype v2): over Land Insights with the screen dimmed. Title and a
@@ -28,9 +28,9 @@ export function GovernsSheet({ gov, parcel, visible, onClose }: {
   const rows: [string, string][] = [];
   if (gov.planning) rows.push(['Planning authority', gov.planning]);
   if (gov.permit) rows.push(['Building permission from', gov.permit]);
-  // Handle + title: the popup's top bar (swipe up for full screen, down to close)
+  // Handle + title: the popup's top bar. No swipe here (user's choice, 2026-12-17): closes with ✕, Back or a tap above
   const top = (
-    <DragZone style={s.drag}>
+    <View style={s.drag}>
       <View style={s.handleWrap}><View style={s.handle} /></View>
       <View style={s.head}>
         <Text style={s.title}>Who governs this land?</Text>
@@ -39,7 +39,7 @@ export function GovernsSheet({ gov, parcel, visible, onClose }: {
           <X size={14} color="#4a5260" strokeWidth={2.4} />
         </Pressable>
       </View>
-    </DragZone>
+    </View>
   );
   const inner = (
     <>

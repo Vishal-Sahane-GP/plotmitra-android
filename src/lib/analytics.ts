@@ -2,6 +2,7 @@ import { AppState, Dimensions, Platform, type AppStateStatus } from 'react-nativ
 import * as Application from 'expo-application';
 import { API_ROOT } from './config';
 import { getValidAccessToken } from './api';
+import type { Parcel } from './types';
 
 // Same backend calls as the web app (plotmitrafront/src/services/analytics.js):
 // a visit (session) on map open, events for layer / basemap / search / zoom, and a 30s heartbeat.
@@ -10,8 +11,12 @@ const ANALYTICS_API = `${API_ROOT}/analytics`;
 const HEARTBEAT_MS = 30_000;
 // Back from the background after this long → counted as a new visit
 const NEW_SESSION_AFTER_MS = 30 * 60_000;
+// A visit that couldn't start (no internet, server busy) is tried again after these waits, then every 2 minutes;
+// only while logged in and the app is open (user's choice, 2026-12-23)
+const RETRY_MS = [15_000, 30_000, 60_000];
+const RETRY_EVERY_MS = 120_000;
 
-type Location = { lat: number; lng: number; zoom: number };
+type Location = { lat: number; lng: number; zoom: number | null };
 
 /** Mobile UA, so the backend's parser records device "Android" / OS version instead of "Desktop" */
 function userAgent() {
@@ -52,15 +57,44 @@ class AnalyticsService {
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   private backgroundAt: number | null = null;
   private appStateSub: { remove: () => void } | null = null;
+  // Logged in: a visit should be running (startSession) until endSession
+  private wanted = false;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retries = 0;
 
   /** Start a visit. Called when a logged-in user opens the map, and after login. */
   startSession() {
-    // Best effort: a failure here (device info, locale) never reaches the caller
-    this.starting ??= this.doStart().catch(() => {}).finally(() => { this.starting = null; });
+    this.wanted = true;
+    this.cancelRetry();
+    // Watched from the start, so a visit that failed to start is tried again when the app comes back
+    this.watchAppState();
+    // Best effort: a failure here (device info, locale) never reaches the caller; it is tried again later
+    this.starting ??= this.doStart().catch(() => false).then((ok) => {
+      this.starting = null;
+      if (ok) this.retries = 0;
+      else this.scheduleRetry();
+    });
     return this.starting;
   }
 
-  private async doStart() {
+  /** Next try of a visit that didn't start: not in the background (tried again on return), not after logout */
+  private scheduleRetry() {
+    if (!this.wanted || this.sessionId || this.retryTimer || AppState.currentState === 'background') return;
+    const wait = RETRY_MS[this.retries] ?? RETRY_EVERY_MS;
+    this.retries++;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (this.wanted && !this.sessionId) this.startSession();
+    }, wait);
+  }
+
+  private cancelRetry() {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+  }
+
+  /** True when the visit started */
+  private async doStart(): Promise<boolean> {
     this.stopHeartbeat();
     this.sessionId = null;
     const { width, height } = Dimensions.get('screen');
@@ -74,17 +108,23 @@ class AnalyticsService {
       language: locale.locale,
       timezone: locale.timeZone,
     });
-    if (!data?.session_id) return;
+    // Logged out while it was starting: no visit for that login
+    if (!this.wanted) return true;
+    if (!data?.session_id) return false;
     this.sessionId = data.session_id;
     this.userId = data.user_id ?? this.userId;
     this.activeMs = 0;
     this.activeSince = Date.now();
     this.startHeartbeat();
     this.watchAppState();
+    return true;
   }
 
   /** Logout / session ended */
   endSession() {
+    this.wanted = false;
+    this.cancelRetry();
+    this.retries = 0;
     this.stopHeartbeat();
     this.appStateSub?.remove();
     this.appStateSub = null;
@@ -104,6 +144,27 @@ class AnalyticsService {
       event_data: eventData,
       ...(location ? { latitude: location.lat, longitude: location.lng, zoom_level: location.zoom } : {}),
     });
+  }
+
+  /**
+   * A plot event, as the web app (analytics.js trackPlot): "Gut 260", { gut, village, taluka, district, ...extra }
+   * with English names when the map has them, at the plot's point (when it has one) and the map's zoom (null: none).
+   * plot_tap, gut_search, owner_view, rates_view, layouts_view, layout_pdf_open, report_download, file_download, locked_tap.
+   */
+  trackPlot(eventType: string, parcel: Partial<Parcel> | null, extra: object = {}, zoom: number | null = null) {
+    const p = parcel ?? {};
+    const c = p.coordinates;
+    this.trackEvent(
+      eventType, eventType === 'gut_search' ? 'navigation' : 'interaction', p.gut ? `Gut ${p.gut}` : 'Gut',
+      {
+        gut: p.gut ?? null,
+        village: p.villageEn || p.village || null,
+        taluka: p.talukaEn || p.taluka || null,
+        district: p.districtEn || p.district || null,
+        ...extra,
+      },
+      c && c.lat != null && c.lng != null ? { lat: c.lat, lng: c.lng, zoom } : null,
+    );
   }
 
   private sendHeartbeat() {
@@ -129,13 +190,14 @@ class AnalyticsService {
   private watchAppState() {
     if (this.appStateSub) return;
     this.appStateSub = AppState.addEventListener('change', (state: AppStateStatus) => {
-      if (!this.sessionId && !this.backgroundAt) return;
+      if (!this.wanted) return;
       if (state === 'active') {
         const away = this.backgroundAt ? Date.now() - this.backgroundAt : 0;
         this.backgroundAt = null;
         if (away > NEW_SESSION_AFTER_MS || !this.sessionId) this.startSession();
         else { this.activeSince = Date.now(); this.startHeartbeat(); }
       } else if (state === 'background' && this.backgroundAt == null) {
+        this.cancelRetry();   // tried again when the app comes back
         this.sendHeartbeat();
         this.stopHeartbeat();
         if (this.activeSince) this.activeMs += Date.now() - this.activeSince;

@@ -11,6 +11,7 @@ import { loadMobile } from '@/lib/storage';
 import { BASIC_EXTRA, FREE_FEATURES, isPlanActive, PLANS, PRO_EXTRA, type Plan } from '@/lib/plans';
 import { useAuth } from '@/auth/AuthContext';
 import type { PlanPick } from '@/lib/events';
+import { analytics } from '@/lib/analytics';
 import { RazorpayCheckout, type RazorpayOptions } from './RazorpayCheckout';
 
 // plotmitrafront PaymentModal.jsx + ProPlanCard.jsx; look: PlotMitra Prototype v2 (design1) — a bottom sheet
@@ -21,6 +22,12 @@ const RANK: Record<Plan['name'], number> = { Free: 0, Basic: 1, Pro: 2 };
 
 type Order = { key_id: string; amount: number; currency: string; order_id: string };
 const UNCONFIRMED_MSG = "Your payment was received but we couldn't confirm it yet. Tap Try again.";
+
+// Analytics only (nothing else changes), as the web app (DesktopPaymentModal): plans opened, plan picked, Pay, the result.
+// The app has no offer screen, so `offer` is always false.
+const cycleOf = (p: Plan | null | undefined) => (p && PLANS.yearly.some((y) => y.id === p.id) ? 'yearly' : 'monthly');
+const planData = (p: Plan | null | undefined) => ({ plan: p?.name ?? null, cycle: cycleOf(p), price: p?.priceLabel ?? null });
+const trackPay = (type: string, name: string, data: object) => analytics.trackEvent(type, 'payment', name, data);
 
 export function PaymentModal({ visible, initialPlan = 'pro', onClose, onPaid }: {
   visible: boolean;
@@ -34,9 +41,8 @@ export function PaymentModal({ visible, initialPlan = 'pro', onClose, onPaid }: 
   const [cycle, setCycle] = useState<'monthly' | 'yearly'>('yearly');
   // Pro is listed first and picked by default (monthly and yearly); the user can still pick another
   const proOf = (c: 'monthly' | 'yearly') => PLANS[c].find((p) => p.isPro) ?? null;
-  // Basic when asked for (and not already the user's plan), else Pro
-  const pickOf = (c: 'monthly' | 'yearly') =>
-    (initialPlan === 'basic' && user?.plan_name !== 'Basic' ? PLANS[c].find((p) => p.name === 'Basic') : null) ?? proOf(c);
+  // Always Pro on open, even from a Basic feature's Upgrade (user's choice, 2026-12-23: Pro is the default everywhere)
+  const pickOf = (c: 'monthly' | 'yearly') => proOf(c);
   const [selected, setSelected] = useState<Plan | null>(() => pickOf('yearly'));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -67,6 +73,12 @@ export function PaymentModal({ visible, initialPlan = 'pro', onClose, onPaid }: 
     if (visible) { setSelected(pickOf(cycle)); setError(unconfirmed ? UNCONFIRMED_MSG : null); setSuccess(false); setBought(null); setLoading(false); }
   }
 
+  // Analytics: the plans screen opened
+  useEffect(() => {
+    if (visible) trackPay('plans_open', 'Plans opened', { current_plan: active ? user?.plan_name ?? 'Free' : 'Free', offer: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
+
   // Shown in this order: Pro, Basic, Free. The user's plan and those below it can't be picked (design: RANK)
   const ORDER = { Pro: 0, Basic: 1, Free: 2 } as const;
   const myRank = active && (user?.plan_name === 'Basic' || user?.plan_name === 'Pro') ? RANK[user.plan_name] : 0;
@@ -76,6 +88,7 @@ export function PaymentModal({ visible, initialPlan = 'pro', onClose, onPaid }: 
   const pay = async () => {
     const plan = selected;
     if (!plan || plan.disabled) return;
+    trackPay('payment_start', `Pay ${plan.name}`, { ...planData(plan), offer: false });
     setLoading(true); setError(null);
     try {
       const order = await api<Order>('/payments/create-order', {
@@ -92,6 +105,7 @@ export function PaymentModal({ visible, initialPlan = 'pro', onClose, onPaid }: 
         prefill: { contact: (await loadMobile()) || '' },
       });
     } catch (e) {
+      trackPay('payment_result', 'Payment failed', { ...planData(plan), result: 'failed', error: e instanceof Error ? e.message || null : null });
       setError(e instanceof ApiError ? e.message : 'Order creation failed');
       setLoading(false);
     }
@@ -113,6 +127,8 @@ export function PaymentModal({ visible, initialPlan = 'pro', onClose, onPaid }: 
     if (!unconfirmed || loading) return;
     return onPaymentConfirmed((orderId) => {
       if (orderId !== unconfirmed.proof.razorpay_order_id) return;
+      // Confirmed later in the background (app start / return): still a success (app only; the web has no such path)
+      trackPay('payment_result', 'Payment success', { ...planData(unconfirmed.plan), result: 'success' });
       setError(null);
       confirmed(unconfirmed.plan);
     });
@@ -125,17 +141,22 @@ export function PaymentModal({ visible, initialPlan = 'pro', onClose, onPaid }: 
     const expiryBefore = user?.expires_at ?? null;
     try {
       const res = await verifyPayment(proof);
-      if (res.ok) return confirmed(plan);
+      if (res.ok) { trackPay('payment_result', 'Payment success', { ...planData(plan), result: 'success' }); return confirmed(plan); }
       if (!res.retryable) {
+        trackPay('payment_result', 'Payment failed', { ...planData(plan), result: 'failed', error: 'verification refused' });
         setUnconfirmed(null);
         setError('Payment verification failed. Contact support.');
         return;
       }
       // The Razorpay webhook may have started the plan on the server already
       const me = await authApi.me().catch(() => null);
-      if (me && plan && me.plan_name === plan.name && isPlanActive(me) && me.expires_at !== expiryBefore) return confirmed(plan);
+      if (me && plan && me.plan_name === plan.name && isPlanActive(me) && me.expires_at !== expiryBefore) {
+        trackPay('payment_result', 'Payment success', { ...planData(plan), result: 'success' });
+        return confirmed(plan);
+      }
       // Session ended during the retries (logged out): nothing to show; the saved proof is sent after the next login
       if (!loggedIn.current) return;
+      trackPay('payment_result', 'Payment unconfirmed', { ...planData(plan), result: 'unconfirmed' });
       setUnconfirmed({ proof, plan });
       setError(UNCONFIRMED_MSG);
     } finally {
@@ -146,6 +167,8 @@ export function PaymentModal({ visible, initialPlan = 'pro', onClose, onPaid }: 
   const onResult: Parameters<typeof RazorpayCheckout>[0]['onResult'] = async (r) => {
     setCheckout(null);
     if (!r.ok) {
+      trackPay('payment_result', r.cancelled ? 'Payment cancelled' : 'Payment failed',
+        { ...planData(selected), result: r.cancelled ? 'cancelled' : 'failed', ...(r.cancelled ? {} : { error: r.error || null }) });
       setLoading(false);
       if (!r.cancelled) setError(r.error || 'Payment failed. Please try again.');
       return;
@@ -230,7 +253,10 @@ export function PaymentModal({ visible, initialPlan = 'pro', onClose, onPaid }: 
                 <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={[s.body, { gap: 10 }]}>
                   <View style={s.cycle}>
                     {(['monthly', 'yearly'] as const).map((c) => (
-                      <Pressable key={c} onPress={() => { setCycle(c); setSelected(proOf(c)); }} accessibilityState={{ selected: cycle === c }}
+                      <Pressable key={c} onPress={() => {
+                        setCycle(c); setSelected(proOf(c));
+                        if (c !== cycle) { const next = proOf(c); trackPay('plan_select', `${next?.name} ${c}`, planData(next)); }
+                      }} accessibilityState={{ selected: cycle === c }}
                         style={[s.cycleBtn, cycle === c && s.cycleOn]}>
                         <Text style={[s.cycleText, cycle === c && { color: '#004aad' }]}>{c === 'monthly' ? 'Monthly' : 'Yearly · Save 17%'}</Text>
                       </Pressable>
@@ -238,7 +264,7 @@ export function PaymentModal({ visible, initialPlan = 'pro', onClose, onPaid }: 
                   </View>
                   {plans.map((p) => (
                     <PlanCard key={p.id} plan={p} selected={selected?.id === p.id && !p.disabled}
-                      current={p.name === 'Free' ? myRank === 0 : active && user?.plan_name === p.name} onSelect={setSelected} />
+                      current={p.name === 'Free' ? myRank === 0 : active && user?.plan_name === p.name} onSelect={(sel) => { setSelected(sel); if (sel.id !== selected?.id) trackPay('plan_select', `${sel.name} ${cycleOf(sel)}`, planData(sel)); }} />
                   ))}
                   {!!error && <Text style={s.error}>{error}</Text>}
                   {success && <Text style={s.success}>🎉 Payment successful! Welcome to {selected?.name}!</Text>}

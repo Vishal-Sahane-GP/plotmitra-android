@@ -8,7 +8,8 @@ import { useAuth } from '@/auth/AuthContext';
 import { events } from '@/lib/events';
 import { fonts } from '@/lib/fonts';
 import { isActivePro } from '@/lib/plans';
-import type { LayerVisibility } from '@/map/layers';
+import { HT_FILL, HT_SAMPLE_BORDER } from '@/map/electricInfo';
+import { MIDC_COLOR, type LayerVisibility } from '@/map/layers';
 import { useMapState } from '@/map/MapContext';
 
 // "Map layers" sheet behind the DP Layers tab (PlotMitra Prototype v2, sheetDp): Plans as two tiles with the
@@ -24,7 +25,8 @@ const MUTED = '#6b7380';
 /** Overlay sample (design OVS): fill, border, border style; Redline Blueline has a red and a blue line */
 type Sample = { fill: string; border: string; dashed?: boolean; twoLine?: boolean };
 
-// Maharashtra Authorities removed from this list (user's choice, 2026-12-16): not in the design
+// Maharashtra Authorities: removed on 2026-12-16 (not in the design), added back after Water Body as on the web
+// (user's choice, 2026-12-23); it starts off
 const RESTRICTIONS: { key: keyof LayerVisibility; name: string; sample: Sample }[] = [
   { key: 'redlineBlueline', name: 'Redline Blueline', sample: { fill: '#fff', border: RED, twoLine: true } },
   { key: 'congestedArea', name: 'Congested Area', sample: { fill: 'rgba(249,115,22,0.5)', border: 'rgba(249,115,22,0.5)' } },
@@ -32,6 +34,10 @@ const RESTRICTIONS: { key: keyof LayerVisibility; name: string; sample: Sample }
   { key: 'todZones', name: 'TOD Zones', sample: { fill: '#fff', border: '#be123c', dashed: true } },
   { key: 'riverMh', name: 'River MH', sample: { fill: 'rgba(66,165,245,0.5)', border: '#1565c0' } },
   { key: 'waterbody', name: 'Water Body', sample: { fill: 'rgba(0,137,123,0.5)', border: '#004d40' } },
+  { key: 'authorities', name: 'Maharashtra Authorities', sample: { fill: '#fff', border: '#7b2cbf' } },
+  // As the web app's overlays (both off at start): grey buffer / indigo area
+  { key: 'htLines', name: 'Electric Lines (HT)', sample: { fill: HT_FILL, border: HT_SAMPLE_BORDER } },
+  { key: 'midc', name: 'MIDC Industrial Area', sample: { fill: '#fff', border: MIDC_COLOR, dashed: true } },
 ];
 
 /** 28 × 20 sample, 5px corners, 2px border (design) */

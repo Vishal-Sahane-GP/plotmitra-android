@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { File } from 'expo-file-system';
 import { notifySuccess } from '@/lib/events';
+import { analytics } from '@/lib/analytics';
 import {
   errorCode, fetchFileBytes, isLockError, pickFolderAndSave, saveToSavedFolder, writeCacheFile, type SavedFile,
 } from '@/lib/planRequest';
@@ -39,6 +40,10 @@ let current: AbortController | null = null;
 let slowTimer: ReturnType<typeof setTimeout> | undefined;
 let stepTimer: ReturnType<typeof setTimeout> | undefined;
 
+// Analytics only, as the web app (reportJob.js): one report_download per report when it ends, not when cancelled.
+// The file being made counts as done, also when the app then asks where to save it.
+const trackReport = (plot: ReportPlot, extra: object) => analytics.trackPlot('report_download', plot, extra);
+
 const finish = (label: string, fileName: string, cache: File, saved: SavedFile | null) =>
   set({ status: 'done', label, fileName, cache, saved: saved?.file ?? null, savedIn: saved?.folder ?? null });
 
@@ -46,7 +51,7 @@ const finish = (label: string, fileName: string, cache: File, saved: SavedFile |
  *  "Reports need the Pro plan" card shows at once, without asking the server. */
 async function start(plot: ReportPlot, pro: boolean) {
   if (state.status === 'running' || state.status === 'needFolder') return;
-  if (!pro) { set({ status: 'error', label: plot.label, code: 'REQUIRES_PLAN', plot }); return; }
+  if (!pro) { set({ status: 'error', label: plot.label, code: 'REQUIRES_PLAN', plot }); trackReport(plot, { result: 'failed', code: 'REQUIRES_PLAN' }); return; }
   const ctrl = new AbortController();
   current = ctrl;
   set({ status: 'running', key: plot.key, label: plot.label, slow: false, step: 0 });
@@ -74,12 +79,15 @@ async function start(plot: ReportPlot, pro: boolean) {
     const cache = await writeCacheFile(bytes, name);
     const saved = await saveToSavedFolder(bytes, name, PDF);
     if (current !== ctrl) return;
+    trackReport(plot, { result: 'done' });
     if (saved) finish(plot.label, cache.name, cache, saved);
     else set({ status: 'needFolder', label: plot.label, fileName: cache.name, cache, bytes, picking: false });
   } catch (e) {
     if (current !== ctrl) return; // cancelled
     const code = errorCode(e);
-    set({ status: 'error', label: plot.label, code: isLockError(code) ? code : 'DOWNLOAD_FAILED', plot });
+    const shown = isLockError(code) ? code : 'DOWNLOAD_FAILED';
+    set({ status: 'error', label: plot.label, code: shown, plot });
+    trackReport(plot, { result: 'failed', code: shown });
   } finally {
     if (current === ctrl) { current = null; clearTimeout(slowTimer); clearTimeout(stepTimer); }
   }

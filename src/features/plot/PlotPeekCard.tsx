@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Animated, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { ChevronRight, FileDown, X } from 'lucide-react-native';
@@ -9,7 +9,9 @@ import { parcelKey, type Parcel } from '@/lib/types';
 import { useMapState } from '@/map/MapContext';
 import { fmtArea } from '@/features/tools/MeasureTool';
 import { useZone } from '@/features/insights/ClassicPanels';
-import { pointGeometry } from '@/features/insights/requests';
+import { HtZoneNote } from '@/features/insights/HtZoneNote';
+import { pointGeometry, type Geometry } from '@/features/insights/requests';
+import { Skel } from '@/components/Skeleton';
 import { useAuth } from '@/auth/AuthContext';
 import { isActivePro } from '@/lib/plans';
 import { reportJob, useReportJob } from './reportJob';
@@ -42,12 +44,27 @@ export function PlotPeekCard({ visible, parcel, bottom, onInsights, onGoverns, o
   const [shown, setShown] = useState<Parcel | null>(parcel);
   if (visible && parcel && shown !== parcel) setShown(parcel);
 
-  // Zone chip ("Residential", design): the same zone request Land Insights makes (shared cache).
-  // Hidden while loading, when locked or when there is no zone.
+  // Zone chip ("Residential", design): the zones of the WHOLE plot — its outline is sent, so the same plot shows the
+  // same zones wherever it was tapped, and every zone it touches (comma-separated). The land-use (DP) zones first,
+  // else the RP ones. The tap point is used instead when the outline can't be found (not in 2.5 s, or none) or its
+  // request fails. A skeleton while loading; hidden when locked or when there is no zone.
   const lng = shown?.coordinates.lng; const lat = shown?.coordinates.lat;
-  const geometry = useMemo(() => (visible && lng != null && lat != null ? pointGeometry(lng, lat) : null), [visible, lng, lat]);
-  const { data: zoneData } = useZone(geometry);
-  const zone: string | null = zoneData?.rp?.zone || zoneData?.landuse?.zone || null;
+  const shape = m.selectedShape?.key === shown ? m.selectedShape : null;
+  const outline = shape?.outline; // undefined: still being worked out
+  const [waitedFor, setWaitedFor] = useState<Parcel | null>(null);
+  useEffect(() => {
+    if (!visible || !shown) return;
+    const t = setTimeout(() => setWaitedFor(shown), 2500);
+    return () => clearTimeout(t);
+  }, [visible, shown]);
+  const outlineGeo = useMemo(() => (visible && outline ? (outline as unknown as Geometry) : null), [visible, outline]);
+  const outlineZone = useZone(outlineGeo);
+  const usePoint = outline === null || (outline === undefined && waitedFor === shown) || !!outlineZone.error;
+  const pointGeo = useMemo(() => (visible && usePoint && lng != null && lat != null ? pointGeometry(lng, lat) : null), [visible, usePoint, lng, lat]);
+  const pointZone = useZone(pointGeo);
+  const zoneData = outlineGeo && !outlineZone.error ? outlineZone.data : pointZone.data;
+  const zone: string | null = zoneData?.landuse?.zone || zoneData?.rp?.zone || null;
+  const zoneLoading = visible && !zone && (outlineZone.loading || pointZone.loading || (outline === undefined && waitedFor !== shown));
   // Authority chip ("🏛 Pirangut Gram Panchayat", design): hidden when the plot was not looked up on the map
   const gov = useMemo(() => (shown ? governanceOf(shown) : null), [shown]);
 
@@ -89,7 +106,7 @@ export function PlotPeekCard({ visible, parcel, bottom, onInsights, onGoverns, o
         <View style={s.texts}>
           <View style={s.titleRow}>
             <Text style={s.title} numberOfLines={1}>Gut {shown.gut}</Text>
-            {!!zone && <Text style={s.zone} numberOfLines={1}>{zone}</Text>}
+            {zone ? <Text style={s.zone} numberOfLines={1}>{zone}</Text> : zoneLoading ? <Skel w={72} h={15} r={8} /> : null}
           </View>
           {!!sub && <Text style={s.sub} numberOfLines={2}>{sub}</Text>}
           {!!gov && (
@@ -114,6 +131,10 @@ export function PlotPeekCard({ visible, parcel, bottom, onInsights, onGoverns, o
           <ChevronRight size={16} color="#fff" strokeWidth={2.4} />
         </Pressable>
       </View>
+      {/* "Electric line zone": the tapped point is inside a line's safety buffer (web PlotPeekCard) */}
+      {!!shown.htZones?.length && (
+        <HtZoneNote key={key} zones={shown.htZones} style={{ marginHorizontal: 12, marginBottom: 10 }} />
+      )}
       </View>
       {/* ✕ on the card's top-right corner (design); inside the wrapper so Android still takes the tap */}
       <Pressable onPress={onClose} hitSlop={8} accessibilityLabel="Close" style={({ pressed }) => [s.close, pressed && { backgroundColor: '#e6e9ee' }]}>

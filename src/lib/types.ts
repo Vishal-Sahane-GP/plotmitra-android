@@ -17,6 +17,9 @@ export type Parcel = {
   /** Planning region under the tap (the authority table row: PMC / PCMC / PMR), kept even when `authority`
    *  is a town from maharashtra_authorities. Undefined = not looked up (e.g. a bookmark), null = none. */
   planningRegion?: { name: string; type: string | null } | null;
+  /** Electric line zones under the tap (electric_layer, only while that layer is on, as the web app): the
+   *  "Electric line zone" note on the plot card and in Land Insights. Undefined / empty = none. */
+  htZones?: { type: string | null; voltage: string | null; buffer: string | null }[];
 };
 
 export const parcelPlace = (p: Parcel | null) =>

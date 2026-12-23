@@ -39,7 +39,11 @@ export type ToolOverlay = {
 /** Sanctioned layouts shown on the map (Land Insights "View on map"): green outline + name, as in the design */
 export type LayoutShape = {
   name: string;
-  geometry: { type: 'Polygon'; coordinates: number[][][] } | { type: 'MultiPolygon'; coordinates: number[][][][] };
+  geometry:
+    | { type: 'Polygon'; coordinates: number[][][] }
+    | { type: 'MultiPolygon'; coordinates: number[][][][] }
+    // The server sends only the layout's point: a green dot with the name above it
+    | { type: 'Point'; coordinates: number[] };
 };
 
 /** `pin`: a plain teardrop pin without the label card (Download panel's selected plot) */
@@ -63,7 +67,12 @@ export const plotFilter = (p: HighlightPlot) => ['all',
  * part on screen is measured (user's choice, 2026-12-11). null while not found yet.
  */
 /** ring: the plot's outer boundary corners (lng/lat, not closed, at most RING_MAX), for Measure's "Use this plot's boundary" */
-export type SelectedShape = { key: Parcel; plot: HighlightPlot; areaM2: number | null; ring?: [number, number][] | null };
+export type SelectedShape = {
+  key: Parcel; plot: HighlightPlot; areaM2: number | null; ring?: [number, number][] | null;
+  /** The whole plot's outline (its pieces joined), e.g. for the zone of the whole plot; undefined while it is
+   *  being worked out, null when it could not be */
+  outline?: GeoJSON.Polygon | GeoJSON.MultiPolygon | null;
+};
 
 const RING_MAX = 16;
 /** Outer ring of the biggest polygon, simplified until it has at most RING_MAX corners (side labels stay readable) */
@@ -114,7 +123,8 @@ type MapState = {
   basemap: Basemap;
   setBasemap: (b: Basemap) => void;
   visibility: LayerVisibility;
-  setLayer: (key: keyof LayerVisibility, on: boolean) => void;
+  /** track = false: not reported to analytics (a switch the user didn't tap, e.g. the Pro startup layers) */
+  setLayer: (key: keyof LayerVisibility, on: boolean, track?: boolean) => void;
   setOverlays: (on: boolean) => void;
   dpVisible: boolean;
   setDpVisible: (on: boolean) => void;
@@ -178,6 +188,17 @@ export const DP_ZOOM = 14;
 const TRACKED_LAYERS: Partial<Record<keyof LayerVisibility, { name: string; layer: string }>> = {
   rp: { name: 'Regional Plan', layer: 'rp' },
   allFeatures: { name: 'Admin Boundaries', layer: 'all_features' },
+  // The other Map layers switches, with the sheet's names (user's choice, 2026-12-23)
+  redlineBlueline: { name: 'Redline Blueline', layer: 'redlineBlueline' },
+  congestedArea: { name: 'Congested Area', layer: 'congestedArea' },
+  hillStation: { name: 'Hill Station', layer: 'hillStation' },
+  todZones: { name: 'TOD Zones', layer: 'todZones' },
+  riverMh: { name: 'River MH', layer: 'riverMh' },
+  waterbody: { name: 'Water Body', layer: 'waterbody' },
+  authorities: { name: 'Maharashtra Authorities', layer: 'authorities' },
+  htLines: { name: 'Electric Lines (HT)', layer: 'htLines' },
+  midc: { name: 'MIDC Industrial Area', layer: 'midc' },
+  contour: { name: 'Contours', layer: 'contour' },
 };
 const trackLayer = (name: string, layer: string, enabled: boolean) =>
   analytics.trackEvent('layer_toggle', 'interaction', `${name} ${enabled ? 'Enabled' : 'Disabled'}`, { layer, enabled });
@@ -205,6 +226,9 @@ export function MapProvider({ children }: { children: ReactNode }) {
   const [atDpZoom, setAtDpZoom] = useState(false);
   const [basemap, setBasemap_] = useState<Basemap>('osm');
   const [visibility, setVisibility] = useState<LayerVisibility>(DEFAULT_VISIBILITY);
+  // For the tap lookup: the electric zones are read only while that layer is on
+  const htLinesOn = useRef(false);
+  useEffect(() => { htLinesOn.current = visibility.htLines; }, [visibility.htLines]);
   const [dpVisible, setDpVisible_] = useState(true);
   const [opacity, setOpacity] = useState(0.7);
   const [tool, setTool] = useState<Tool>('none');
@@ -354,10 +378,10 @@ export function MapProvider({ children }: { children: ReactNode }) {
     updateSession({ basemap, visibility, dpVisible, opacity, parcel: selectedParcel });
   }, [restored, isLoggedIn, basemap, visibility, dpVisible, opacity, selectedParcel]);
 
-  const setLayer = useCallback((key: keyof LayerVisibility, on: boolean) => {
+  const setLayer = useCallback((key: keyof LayerVisibility, on: boolean, track = true) => {
     setVisibility((v) => ({ ...v, [key]: on }));
     const t = TRACKED_LAYERS[key];
-    if (t) trackLayer(t.name, t.layer, on);
+    if (t && track) trackLayer(t.name, t.layer, on);
   }, []);
   // The DP toggle is the web app's "Land Use Zones" (plu1) layer
   const setDpVisible = useCallback((on: boolean) => {
@@ -419,11 +443,13 @@ export function MapProvider({ children }: { children: ReactNode }) {
     const gen = mapGen.current;
     // Authorities: both fills are invisible and always on, so the authority is found whether or not the
     // Maharashtra Authorities overlay (outlines) is switched on
-    const [plots, villages, authorities, regions] = (await Promise.all([
+    const [plots, villages, authorities, regions, htFeatures] = (await Promise.all([
       queryAt(point, ['all_features_fill']),
       queryAt(point, ['villagesmh_fill']),
       queryAt(point, ['authorities']),
       queryAt(point, ['authority_fill']),
+      // Electric line zones under the point: only while the Pro layer is switched on (web addLayers.js)
+      htLinesOn.current ? queryAt(point, ['htlines']) : Promise.resolve([]),
     ])).map((r) => r ?? []);
     // The map went away (background, unmount) while the queries ran: no plot from a half answer
     if (gen !== mapGen.current || !readyRef.current) return null;
@@ -457,6 +483,13 @@ export function MapProvider({ children }: { children: ReactNode }) {
       : rp
         ? { name: str(rp.authorityname), fullName: str(rp.authoritytype), category: null, district: str(rp.district) }
         : null;
+    // electric_layer columns: subcategor (Transmission line / tower), voltage, buff_dist. One line can come back
+    // more than once (tile edges), so the same details are kept once.
+    const htZones = [...new Map(htFeatures.map((f) => {
+      const h = (f.properties ?? {}) as Record<string, unknown>;
+      const zone = { type: str(h.subcategor), voltage: str(h.voltage), buffer: str(h.buff_dist) };
+      return [JSON.stringify(zone), zone] as const;
+    })).values()];
     return {
       gut: str(p.guts),
       village: str(p.villages),
@@ -469,6 +502,7 @@ export function MapProvider({ children }: { children: ReactNode }) {
       authority,
       // "Who governs this land?" (Land Insights): the region row even when a town matched above
       planningRegion: rp ? { name: str(rp.authorityname)!, type: str(rp.authoritytype) } : null,
+      htZones,
     };
   }, [queryAt, nativeCall]);
 
@@ -503,17 +537,19 @@ export function MapProvider({ children }: { children: ReactNode }) {
       const polys = (pieces?.length ? pieces : [hit]).filter((f) => f.geometry?.type === 'Polygon' || f.geometry?.type === 'MultiPolygon');
       let areaM2: number | null = null;
       let ring: [number, number][] | null = null;
+      let outline: GeoJSON.Polygon | GeoJSON.MultiPolygon | null = null;
       try {
         const whole = polys.length > 1
           ? turfUnion(featureCollection(polys as GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>[]))
           : polys[0];
         areaM2 = whole ? turfArea(whole) : null;
+        outline = whole ? (whole.geometry as GeoJSON.Polygon | GeoJSON.MultiPolygon) : null;
         // Its own try: a failed boundary must not lose the area
         try { ring = whole ? outerRing(whole.geometry as GeoJSON.Polygon | GeoJSON.MultiPolygon) : null; } catch { ring = null; }
       } catch {
         areaM2 = null;
       }
-      if (alive) setShape({ key: p, plot, areaM2: areaM2 && areaM2 > 0 ? areaM2 : null, ring });
+      if (alive) setShape({ key: p, plot, areaM2: areaM2 && areaM2 > 0 ? areaM2 : null, ring, outline });
     };
     find(3);
     return () => { alive = false; if (timer) clearTimeout(timer); };

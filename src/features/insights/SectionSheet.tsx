@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, View, type ScrollViewInstance, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
 import { fonts } from '@/lib/fonts';
@@ -11,7 +11,7 @@ import { DragZone, usePopupSlot } from './PopupHost';
  * under the header, with no backdrop (PopupHost); tapping above it, ✕ and Back close it. Elsewhere it falls
  * back to a Modal over the dimmed screen.
  */
-export function SectionSheet({ title, visible, onClose, children, scroll = true, fill = false, icon, value }: {
+export function SectionSheet({ title, visible, onClose, children, scroll = true, fill = false, icon, value, initialScrollY, onScrollY, swipe = true }: {
   title: string; visible: boolean; onClose: () => void; children: ReactNode;
   /** false: the content scrolls itself (a fixed top over a scrolling list, e.g. Ready Reckoner rates) */
   scroll?: boolean;
@@ -23,13 +23,24 @@ export function SectionSheet({ title, visible, onClose, children, scroll = true,
    */
   icon?: ReactNode;
   value?: ReactNode;
+  /** With `icon`: opens scrolled this far (e.g. the layouts list after Back from the map) */
+  initialScrollY?: number;
+  /** With `icon`: tells how far the body is scrolled */
+  onScrollY?: (y: number) => void;
+  /** false: no swipe on the top bar (up for full screen, down to close); closes with ✕, Back or a tap above */
+  swipe?: boolean;
 }) {
+  // The top bar: draggable, or a plain view when the swipe is off
+  const Top = swipe ? DragZone : View;
   const insets = useSafeAreaInsets();
+  // The scroll to restore, applied once the content has its height
+  const bodyRef = useRef<ScrollViewInstance>(null);
+  const pendingY = useRef(initialScrollY ?? 0);
   if (icon) {
     const card = (
       <>
-        {/* Swipe here: up for full screen, down to close */}
-        <DragZone style={c.top}>
+        {/* Swipe here (when on): up for full screen, down to close */}
+        <Top style={c.top}>
           <View style={s.handleWrap}><View style={s.handle} /></View>
           <View style={c.head}>
             <View style={c.iconTile}>{icon}</View>
@@ -42,19 +53,35 @@ export function SectionSheet({ title, visible, onClose, children, scroll = true,
               <X size={14} color="#4a5260" strokeWidth={2.4} />
             </Pressable>
           </View>
-        </DragZone>
-        <ScrollView style={c.body} contentContainerStyle={[c.bodyIn, { paddingBottom: 16 + insets.bottom }]} keyboardShouldPersistTaps="handled">
-          {children}
-        </ScrollView>
+        </Top>
+        {scroll ? (
+          <ScrollView ref={bodyRef} style={c.body} contentContainerStyle={[c.bodyIn, { paddingBottom: 16 + insets.bottom }]} keyboardShouldPersistTaps="handled"
+            scrollEventThrottle={64} onScroll={onScrollY && ((e) => onScrollY(e.nativeEvent.contentOffset.y))}
+            onContentSizeChange={(_, h) => {
+              // Rows may come in batches: scroll as the content grows, done once it reaches the place
+              if (pendingY.current <= 0) return;
+              bodyRef.current?.scrollTo({ y: pendingY.current, animated: false });
+              if (h >= pendingY.current + 400) pendingY.current = 0;
+            }}>
+            {children}
+          </ScrollView>
+        ) : (
+          // The content scrolls itself (Ready Reckoner rates: chips and tabs fixed, the rates scrolling)
+          <View style={[c.body, c.bodyIn, { paddingBottom: 16 + insets.bottom }, fill && { flexGrow: 1 }]}>{children}</View>
+        )}
       </>
     );
-    return <SectionHost visible={visible} onClose={onClose} hostStyle={c.hostCard} sheetStyle={c.sheet}>{card}</SectionHost>;
+    return (
+      <SectionHost visible={visible} onClose={onClose} fill={fill} hostStyle={[c.hostCard, fill && { flexGrow: 1 }]} sheetStyle={c.sheet}>
+        {card}
+      </SectionHost>
+    );
   }
   // design secPop: handle, title row and content 12 apart, 10 above the handle, 16 at the sides and bottom
   const inner = (
     <>
-      {/* Swipe here: up for full screen, down to close */}
-      <DragZone style={s.drag}>
+      {/* Swipe here (when on): up for full screen, down to close */}
+      <Top style={s.drag}>
         <View style={s.handleWrap}><View style={s.handle} /></View>
         <View style={s.head}>
           <Text style={s.title}>{title}</Text>
@@ -63,7 +90,7 @@ export function SectionSheet({ title, visible, onClose, children, scroll = true,
             <X size={14} color="#4a5260" strokeWidth={2.4} />
           </Pressable>
         </View>
-      </DragZone>
+      </Top>
       {scroll ? (
         <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16 + insets.bottom }} keyboardShouldPersistTaps="handled">
           {children}

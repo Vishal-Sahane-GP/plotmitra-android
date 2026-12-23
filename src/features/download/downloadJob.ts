@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { File } from 'expo-file-system';
 import { notifySuccess } from '@/lib/events';
+import { analytics } from '@/lib/analytics';
 import { errorCode, isLockError, mimeOf, saveToSavedFolder, writeCacheFile } from '@/lib/planRequest';
 import { fetchPlotFile, plotFileName, type FileKind, type PlotRef } from '@/features/plot/usePlotDownload';
 
@@ -43,8 +44,11 @@ async function run(gen: number, plot: DlPlot, kind: FileKind) {
     const cache = await writeCacheFile(bytes, name);
     const saved = await saveToSavedFolder(bytes, name, mimeOf(name));
     setFile(gen, kind, { status: 'done', name: cache.name, cache, saved: saved?.file ?? null }, saved?.folder);
+    // Analytics only, as the web app (runFile): which file, for which plot, and whether it downloaded
+    if (gen === generation) analytics.trackPlot('file_download', plot, { file: kind, result: 'done' });
   } catch (e) {
     setFile(gen, kind, { status: 'fail', locked: isLockError(errorCode(e)) });
+    if (gen === generation) analytics.trackPlot('file_download', plot, { file: kind, result: 'failed' });
   }
   if (gen === generation && isFinished() && doneCount() > 0) notifySuccess();
 }

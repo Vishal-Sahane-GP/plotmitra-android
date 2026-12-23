@@ -9,6 +9,7 @@ import { events, noteLoggedOut, openFeedback } from '@/lib/events';
 import { prefetchBookmarks, subscribeBookmarks } from '@/lib/bookmarks';
 import { isPlanActive } from '@/lib/plans';
 import { useAuth } from '@/auth/AuthContext';
+import { AccountSettingsPage } from './AccountSettingsPage';
 import { LogoutConfirm } from './LogoutConfirm';
 import { ProfileCard } from './ProfileCard';
 
@@ -26,7 +27,11 @@ export function AccountPage({ visible, onClose, onOpenSaved, savedOpen }: {
   const { mounted, anim } = usePresence(visible);
   // "Log out?" card; while it shows, the back button closes the card, not the page
   const [logoutAsk, setLogoutAsk] = useState(false);
-  useBackClose(visible && !savedOpen && !logoutAsk, onClose);
+  // "Account settings" page over this one (Delete account is inside it); the back button closes it first
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  // Closing the Account page also closes it, so it doesn't come back open next time (same render, no effect)
+  if (!visible && settingsOpen) setSettingsOpen(false);
+  useBackClose(visible && !savedOpen && !logoutAsk && !settingsOpen, onClose);
   const [savedCount, setSavedCount] = useState<number | null>(null);
   const toast = useToast();
   // Terms / Privacy row tapped: a spinner on the row until the page has opened
@@ -87,22 +92,13 @@ export function AccountPage({ visible, onClose, onOpenSaved, savedOpen }: {
             <Row label="Help & feedback" onPress={() => openFeedback({ source: 'profile' })} />
             <Row label="Terms & Conditions" loading={opening === 'terms'} onPress={() => openLegal('terms')} />
             <Row label="Privacy Policy" loading={opening === 'privacy'} onPress={() => openLegal('privacy')} />
+            <Row label="Account settings" onPress={() => setSettingsOpen(true)} />
             <Row label="Log out" danger onPress={() => setLogoutAsk(true)} />
           </View>
-
-          <Pressable onPress={() => router.push('/delete-account')} accessibilityRole="button" accessibilityLabel="Delete account"
-            style={({ pressed }) => [s.delete, pressed && { backgroundColor: '#fdf3f3' }]}>
-            <View style={{ flex: 1 }}>
-              <View style={s.deleteTitleRow}>
-                <Text style={s.deleteTitle}>Delete account</Text>
-              </View>
-              <Text style={s.deleteSub}>Permanently remove your account and data</Text>
-            </View>
-            <ChevronRight size={16} color="#9aa1ab" />
-          </Pressable>
         </View>
         <Text style={s.foot}>PlotMitra · Sky is the Limit</Text>
       </ScrollView>
+      <AccountSettingsPage visible={visible && settingsOpen} onClose={() => setSettingsOpen(false)} />
       {toast.node}
       <LogoutConfirm visible={logoutAsk} onCancel={() => setLogoutAsk(false)}
         onConfirm={async () => { noteLoggedOut(); await logout(); setLogoutAsk(false); onClose(); }} />
@@ -140,9 +136,5 @@ const s = StyleSheet.create({
   rowSep: { borderTopWidth: 1, borderTopColor: C.line },
   rowLabel: { flex: 1, fontSize: 13.5, fontFamily: fonts.semibold, color: C.dark },
   rowValue: { fontSize: 12.5, color: C.faint, fontFamily: fonts.regular },
-  delete: { backgroundColor: '#fff', borderWidth: 1, borderStyle: 'dashed', borderColor: '#f3a6a9', borderRadius: 16, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  deleteTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  deleteTitle: { fontSize: 13.5, fontFamily: fonts.semibold, color: C.red },
-  deleteSub: { marginTop: 2, fontSize: 11.5, color: C.faint, fontFamily: fonts.regular },
   foot: { marginTop: 16, fontSize: 11, color: C.faint, textAlign: 'center', fontFamily: fonts.regular },
 });

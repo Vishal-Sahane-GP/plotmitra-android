@@ -4,6 +4,7 @@ import { events, notifySuccess } from '@/lib/events';
 import type { Parcel } from '@/lib/types';
 import { useAuth } from '@/auth/AuthContext';
 import { useMapState } from '@/map/MapContext';
+import { analytics } from '@/lib/analytics';
 
 /** Save / unsave the plot as a bookmark (login required) */
 export function useSaveParcel(parcel: Parcel | null) {
@@ -27,9 +28,12 @@ export function useSaveParcel(parcel: Parcel | null) {
     if (!isLoggedIn) { events.openLogin.emit(); return null; }
     if (!parcel || saving) return null;
     setSaving(true);
-    const res = await toggleBookmark(parcel, getZoom() || 16, saved ? undefined : (name?.trim() || defaultBookmarkName(parcel)));
+    const zoom = getZoom() || 16;
+    const res = await toggleBookmark(parcel, zoom, saved ? undefined : (name?.trim() || defaultBookmarkName(parcel)));
     setSaved(res.saved);
     setSaving(false);
+    // Analytics, as the web app: plot_save { saved } (true: saved, false: removed)
+    analytics.trackPlot('plot_save', parcel, { saved: res.saved }, zoom);
     if (res.saved) notifySuccess();
     return res.saved;
   };

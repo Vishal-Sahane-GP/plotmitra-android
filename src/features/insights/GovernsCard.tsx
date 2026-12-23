@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ChevronRight, Landmark } from 'lucide-react-native';
 import { fonts } from '@/lib/fonts';
@@ -11,18 +11,23 @@ import { GovernsSheet } from './GovernsSheet';
  * (icon box, grey question, bold answer), "Pirangut Gram Panc…  Rural area" and a › that opens its own sheet.
  * Hidden when the plot was not looked up on the map (e.g. opened from a bookmark): see governanceOf.
  */
-export function GovernsCard({ parcel, banner = false, open: openProp, onOpenChange }: {
+export function GovernsCard({ parcel, banner = false, open: openProp, onOpenChange, onOpened }: {
   parcel: Parcel;
   /** design2's first Land Insights row: one line tinted in the area type's colour (icon, name, ›), no icon box */
   banner?: boolean;
   /** Controlled by the map screen when given (the plot card's chip opens it); otherwise the card's own state */
   open?: boolean; onOpenChange?: (open: boolean) => void;
+  /** The sheet opened, from the card or the plot card's chip (analytics only) */
+  onOpened?: () => void;
 }) {
   const gov = useMemo(() => governanceOf(parcel), [parcel]);
   const [ownOpen, setOwnOpen] = useState(false);
   const controlled = !!onOpenChange;
   const open = controlled ? !!openProp : ownOpen;
   const setOpen = controlled ? onOpenChange : setOwnOpen;
+  const openedRef = useRef(onOpened);
+  useEffect(() => { openedRef.current = onOpened; });
+  useEffect(() => { if (open && gov) openedRef.current?.(); }, [open, gov]);
   if (!gov) return null;
   const sheet = <GovernsSheet gov={gov} parcel={parcel} visible={open} onClose={() => setOpen(false)} />;
   if (banner) return (

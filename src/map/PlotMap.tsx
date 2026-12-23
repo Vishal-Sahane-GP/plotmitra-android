@@ -31,6 +31,7 @@ import {
 } from './layers';
 import { plotFilter, useMapState, type HighlightPlot, type LayoutShape, type ToolOverlay } from './MapContext';
 import { events } from '@/lib/events';
+import { analytics } from '@/lib/analytics';
 import { X } from 'lucide-react-native';
 import { markPopupPress, popupPressedRecently } from '@/features/plot/ParcelMapPopup';
 
@@ -177,12 +178,16 @@ function LayoutLayers({ shapes }: { shapes: LayoutShape[] | null }) {
       <Layer id="layouts-fill" type="fill" paint={{ 'fill-color': LAYOUT_GREEN, 'fill-opacity': 0.18 }} />
       <Layer id="layouts-casing" type="line" layout={{ 'line-join': 'round' }} paint={{ 'line-color': '#ffffff', 'line-width': 5, 'line-opacity': 0.85 }} />
       <Layer id="layouts-line" type="line" layout={{ 'line-join': 'round' }} paint={{ 'line-color': LAYOUT_GREEN, 'line-width': 2.5 }} />
+      {/* A layout sent as a point: a green dot ringed in white */}
+      <Layer id="layouts-point" type="circle" filter={['==', ['geometry-type'], 'Point']}
+        paint={{ 'circle-radius': 6, 'circle-color': LAYOUT_GREEN, 'circle-stroke-width': 2, 'circle-stroke-color': '#ffffff' }} />
     </GeoJSONSource>
   );
 }
 
 /** Where a layout's name goes: the middle of the corners of its largest ring (as the design: corners averaged) */
 export function layoutLabelAt(g: LayoutShape['geometry']): [number, number] | null {
+  if (g.type === 'Point') return [g.coordinates[0], g.coordinates[1]];
   const rings = g.type === 'Polygon' ? [g.coordinates[0]] : g.coordinates.map((p) => p[0]);
   const ring = rings.filter(Boolean).sort((a, b) => b.length - a.length)[0];
   if (!ring?.length) return null;
@@ -263,6 +268,8 @@ export function PlotMap({ showUserLocation, variant = 'main', compareCameraRef, 
     const parcel = await m.parcelAt(point, lngLat);
     if (popupPressedRecently()) return;
     if (parcel) m.setSelectedParcel(parcel);
+    // Analytics, as the web app: only taps that land on a plot (user's choice, 2026-12-23)
+    if (parcel?.gut) analytics.trackPlot('plot_tap', parcel, {}, m.getZoom());
   };
 
   return (
@@ -355,9 +362,11 @@ export function PlotMap({ showUserLocation, variant = 'main', compareCameraRef, 
           {main && <LayoutLayers key={`layouts-${keySuffix}`} shapes={m.layoutShapes} />}
           {main && m.layoutShapes?.map((l, i) => {
             const at = layoutLabelAt(l.geometry);
+            const point = l.geometry.type === 'Point';
             return at && (
-              <Marker key={`lay-${i}`} id={`layout-name-${i}`} lngLat={at} anchor="center">
-                <View pointerEvents="none" style={styles.layoutName}><Text style={styles.layoutNameText} numberOfLines={1}>{l.name}</Text></View>
+              // A point's name sits just above its dot; an outline's in its middle
+              <Marker key={`lay-${i}`} id={`layout-name-${i}`} lngLat={at} anchor={point ? 'bottom' : 'center'}>
+                <View pointerEvents="none" style={[styles.layoutName, point && { marginBottom: 10 }]}><Text style={styles.layoutNameText} numberOfLines={1}>{l.name}</Text></View>
               </Marker>
             );
           })}

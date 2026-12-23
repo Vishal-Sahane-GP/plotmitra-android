@@ -1,14 +1,19 @@
-import { useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View, type DimensionValue, type StyleProp, type ViewStyle,
+  Animated, Easing, Platform, Pressable, ScrollView, StyleSheet, Text, View, type DimensionValue, type StyleProp, type ViewStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Path } from 'react-native-svg';
 import { Calculator, ChevronDown, Lock, Map as MapIcon, MapPin } from 'lucide-react-native';
 import { fonts } from '@/lib/fonts';
 import { isLockError } from '@/lib/planRequest';
 import { useCachedRequest } from '@/lib/useCachedRequest';
+import { ELECTRIC_NOTE } from '@/map/electricInfo';
+import { PlanPdfViewer } from './PlanPdfViewer';
+import type { PlanDocument } from './planDocuments';
 import { usePopupRisen } from './PopupHost';
-import { fetchOwners, ownersKey, type BuildReply, type LayoutsReply, type ParcelInfo, type SanctionedLayout } from './requests';
+import { isElectric, layerCount, layerTitle, specialBlocks } from './restrictionRows';
+import { fetchOwners, ownersKey, type LayoutsReply, type ParcelInfo, type SanctionedLayout } from './requests';
 
 // What the selected plot's Land Insights cards show when opened (PlotMitra Prototype v2, design/design.html):
 // restrictions list, Ready Reckoner rates with year chips / tabs / an estimate, and the owners list.
@@ -147,23 +152,29 @@ function RatesSkel({ tabs = true }: { tabs?: boolean }) {
   );
 }
 
+/** One layout card while loading: tile, name + badge, LP number, the meta line, ⌄ */
+function LayoutSkelCard({ w }: { w: DimensionValue }) {
+  return (
+    <View style={[s.layCard, { backgroundColor: '#fff', borderColor: '#e3e8ef' }]}>
+      <View style={s.layHead}>
+        <Skel w={32} h={32} r={9} />
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <SkLine h={18}><Skel w={w} h={11} r={5} /><Skel w={44} h={14} r={5} d={0.1} /></SkLine>
+          <SkLine h={13}><Skel w="52%" h={8} r={4} d={0.2} /></SkLine>
+          <SkLine h={15}>
+            <Skel w={40} h={8} r={4} d={0.3} /><Skel w={44} h={8} r={4} /><Skel w={36} h={8} r={4} d={0.1} />
+          </SkLine>
+        </View>
+        <Skel w={14} h={14} r={7} d={0.3} style={{ marginTop: 3 }} />
+      </View>
+    </View>
+  );
+}
+
 function LayoutsSkel() {
   return (
     <View style={{ gap: 8 }}>
-      <View style={s.box}>
-        {(['46%', '54%', '48%'] as DimensionValue[]).map((w, i) => (
-          <View key={i} style={[s.layHead, i > 0 && s.rowLine]}>
-            <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-              <SkLine h={18}><Skel w={w} h={11} r={5} /><Skel w={44} h={14} r={5} d={0.1} /></SkLine>
-              <SkLine h={13}><Skel w="52%" h={8} r={4} d={0.2} /></SkLine>
-              <SkLine h={15}>
-                <Skel w={40} h={8} r={4} d={0.3} /><Skel w={44} h={8} r={4} /><Skel w={36} h={8} r={4} d={0.1} /><Skel w={70} h={8} r={4} d={0.2} />
-              </SkLine>
-            </View>
-            <Skel w={14} h={14} r={7} d={0.3} style={{ marginTop: 3 }} />
-          </View>
-        ))}
-      </View>
+      {(['46%', '54%', '48%'] as DimensionValue[]).map((w, i) => <LayoutSkelCard key={i} w={w} />)}
       <Skel w="100%" h={38} r={10} />
       <SkFoot d={0.1} />
     </View>
@@ -204,9 +215,10 @@ function OwnersHead() {
 
 // ── Any restrictions? ────────────────────────────────────────────────────────────────────────────
 
-/** The backend's water body layer (spatial.py: "Water Body"). Opened, it shows only WATER_BODY_TEXT instead of
- *  its details (user's choice, 2026-12-15); its name, count and ⌄ stay like any other layer. */
-export const isWaterBody = (layer: unknown) => String(layer ?? '').trim().toLowerCase() === 'water body';
+/** The backend's water body layer (spatial.py: "Water Body"; also "Waterbody", "Water_Body", as the web app). Opened,
+ *  it shows only WATER_BODY_TEXT instead of its details (user's choice, 2026-12-15, kept 2026-12-23); its name and ⌄
+ *  stay like any other layer, its count is one (web). */
+export const isWaterBody = (layer: unknown) => /water[\s_]*body/i.test(String(layer ?? ''));
 export const WATER_BODY_TEXT = 'Affected by Water Body';
 
 /** "zone_name" → "Zone name" */
@@ -238,17 +250,35 @@ export function RisksList({ data, loading, error, onUpgrade }: { data: any; load
     <View style={s.box}>
       {results.map((r, i) => {
         const open = openIdx === i;
+        // Electric lines / MIDC: their own rows (web AffectedLayerPanel); electric lines and water body count as one
+        const blocks = specialBlocks(r.layer, r.features ?? []);
+        const count = layerCount(r, isElectric(r.layer) || isWaterBody(r.layer));
         return (
           <View key={i} style={i > 0 && s.rowLine}>
             <Pressable onPress={() => setOpenIdx(open ? null : i)} style={({ pressed }) => [s.riskHead, pressed && { backgroundColor: '#f7f9fc' }]}>
-              <Text style={s.riskName} numberOfLines={2}>{r.layer}</Text>
-              <Text style={s.count}>{r.count}</Text>
+              <Text style={s.riskName} numberOfLines={2}>{layerTitle(r.layer)}</Text>
+              <Text style={s.count}>{count}</Text>
               <ChevronDown size={16} color="#9aa1ab" strokeWidth={2.2} style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }} />
             </Pressable>
             {open && isWaterBody(r.layer) && (
               <View style={s.fields}><Text style={s.waterBody}>{WATER_BODY_TEXT}</Text></View>
             )}
-            {open && !isWaterBody(r.layer) && (
+            {open && !isWaterBody(r.layer) && blocks && (blocks.length > 0 || isElectric(r.layer)) && (
+              <View style={s.fields}>
+                {blocks.map((rows, j) => (
+                  <View key={j} style={[{ gap: 6 }, j > 0 && { borderTopWidth: 1, borderTopColor: LINE, paddingTop: 8 }]}>
+                    {rows.map(([k, v]) => (
+                      <View key={k} style={s.field}>
+                        <Text style={s.fieldKey}>{k}</Text>
+                        <Text style={s.fieldValue}>{v}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ))}
+                {isElectric(r.layer) && <Text style={s.riskNote}>{ELECTRIC_NOTE}</Text>}
+              </View>
+            )}
+            {open && !isWaterBody(r.layer) && !blocks && (
               <View style={s.fields}>
                 {(r.features ?? []).map((f: Record<string, unknown>, j: number) => (
                   <View key={j} style={[{ gap: 6 }, j > 0 && { borderTopWidth: 1, borderTopColor: LINE, paddingTop: 8 }]}>
@@ -323,96 +353,115 @@ export function AdvantagesList({ results, loading, error, onUpgrade }: { results
 
 // ── Nearby sanctioned layouts ────────────────────────────────────────────────────────────────────
 
-/** 220 → "220 m", 1250 → "1.3 km" */
-const fmtDistance = (m: number) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
-/** A layout that can be drawn on the map */
-export const hasOutline = (l: SanctionedLayout) => l.geometry?.type === 'Polygon' || l.geometry?.type === 'MultiPolygon';
+/** A layout that can be drawn on the map (an outline, or the point the server sends) */
+export const hasOutline = (l: SanctionedLayout) => !!l.geometry;
 
-/** design secPop "layout": one row per layout (name, FINAL / TENTATIVE, LP number, distance · plots · area · year, ⌄);
- *  opened: facts, amenities, "Sanctioned by …" and View on map; then Show all layouts on map and the source line.
- *  The map buttons show only for layouts with an outline. */
-export function LayoutsList({ data, loading, error, onUpgrade, onMap, onShowAll, onRetry }: {
+/** design badge colours by property type: text on background; any other type (or the status) grey */
+// MahaRERA projectTypeName (all 5 in the records) + the design's Industrial / Public amenity. Per type (tt.html):
+// c = badge text and the tile's icon, bg = badge and tile background, card / border = the layout card's tint.
+// Commercial, Residential, Industrial and Public amenity are the design's; the others follow the same steps.
+type PtypeTheme = { c: string; bg: string; card: string; border: string };
+const PTYPE_THEMES: Record<string, PtypeTheme> = {
+  'residential / group housing': { c: '#8a5a00', bg: '#fff1c2', card: '#fffbef', border: '#efdfae' }, // amber (design Residential)
+  residential: { c: '#8a5a00', bg: '#fff1c2', card: '#fffbef', border: '#efdfae' },
+  others: { c: '#4d7c0f', bg: '#eef6dc', card: '#f9fcf3', border: '#d6e6b5' }, // olive
+  plotted: { c: '#0e7490', bg: '#dff4f8', card: '#f3fbfd', border: '#bfe3ec' }, // cyan
+  mixed: { c: '#c2410c', bg: '#ffedd5', card: '#fff8f1', border: '#f7d4b5' }, // orange
+  commercial: { c: '#004aad', bg: '#e3edfb', card: '#f4f8fe', border: '#d3e0f4' }, // blue (design)
+  industrial: { c: '#6d28d9', bg: '#efe7fd', card: '#f9f6ff', border: '#ddd0f6' }, // purple (design)
+  'public amenity': { c: '#be185d', bg: '#fce7f1', card: '#fef6fa', border: '#f3cfe0' }, // pink (design)
+};
+/** No type (or one not above): grey */
+const PTYPE_GREY: PtypeTheme = { c: '#4a5260', bg: '#eef0f3', card: '#fafbfc', border: '#e3e8ef' };
+/** "Residential / Group Housing " / "RESIDENTIAL  /  GROUP HOUSING" → the type's theme; any other → grey */
+const ptypeTheme = (t?: string | null): PtypeTheme =>
+  (t && PTYPE_THEMES[t.trim().toLowerCase().replace(/\s+/g, ' ').replace(/\s*\/\s*/g, ' / ')]) || PTYPE_GREY;
+/** 32000 → "32,000 sq m" */
+const sqm = (v: number) => `${Math.round(v).toLocaleString('en-IN')} sq m`;
+/** The layout's area in sq m: the server's, else from hectares */
+const areaSqm = (l: SanctionedLayout) => l.area_sqm ?? (l.area_ha != null ? l.area_ha * 10000 : null);
+/** design facts: the server's when it sends them, else Layout area and Permissible FSI "35,200 sq m (FSI 1.1)" */
+function layoutFacts(l: SanctionedLayout): { label: string; value: string }[] {
+  if (l.facts?.length) return l.facts;
+  const area = areaSqm(l);
+  const fsi = l.permissible_fsi_sqm;
+  const out: { label: string; value: string }[] = [];
+  if (area != null && area > 0) out.push({ label: 'Layout area', value: sqm(area) });
+  if (fsi != null && fsi > 0) {
+    // The server's figure is already in sq m: shown as it comes (9091.89 → "9,091.89 sq m"), no ratio worked out
+    out.push({ label: 'Permissible FSI', value: `${fsi.toLocaleString('en-IN', { maximumFractionDigits: 2 })} sq m` });
+  }
+  return out;
+}
+
+/** The design's file icon (Plan PDF) */
+function FileIcon() {
+  return (
+    <Svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke={BLUE} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+      <Path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <Path d="M14 2v6h6M9 13h6M9 17h4" />
+    </Svg>
+  );
+}
+
+/** 10 layouts at a time (user's choice; tt.html has 20), then "Showing 10 of 24" and "Load 10 more layouts" */
+const LAY_PAGE = 10;
+
+/** design secPop "layout" (tt.html): one tinted card per layout (type-coloured tile, name, type badge, LP number,
+ *  Flats/Apts · area · year, ⌄); opened: facts, Roads, "Sanctioned by …" with Plan PDF and View on map. 10 at a
+ *  time with "Load N more layouts"; then Show all layouts on map and the source line. The map buttons show only for
+ *  layouts with a place on the map, Plan PDF only with a document. */
+export function LayoutsList({ data, loading, error, onUpgrade, onMap, onShowAll, onRetry, initialOpenIdx = null, onOpenChange, onOpenDocs }: {
   data?: LayoutsReply | null; loading: boolean; error?: string; onUpgrade?: () => void;
   onMap: (i: number) => void; onShowAll: () => void;
   /** "Try again" after a failed load (no internet, server error) */
   onRetry?: () => void;
+  /** The layout open from the start (Back from the map: the one the user was looking at) */
+  initialOpenIdx?: number | null;
+  /** Tells which layout is open (null: none), so it can be restored after the map */
+  onOpenChange?: (i: number | null) => void;
+  /** Plan PDF tapped (analytics: layout_pdf_open) */
+  onOpenDocs?: (docs: PlanDocument[]) => void;
 }) {
-  const [openIdx, setOpenIdx] = useState<number | null>(null);
+  const [openIdx, setOpenIdx] = useState<number | null>(initialOpenIdx);
+  // Stable handlers for the memoised cards (the latest callbacks through a ref)
+  const cb = useRef({ onMap, onOpenChange, onOpenDocs });
+  useEffect(() => { cb.current = { onMap, onOpenChange, onOpenDocs }; });
+  const toggle = useCallback((i: number) => setOpenIdx((cur) => (cur === i ? null : i)), []);
+  // Reports the open card (kept for Back from the map)
+  useEffect(() => { cb.current.onOpenChange?.(openIdx); }, [openIdx]);
+  const showOnMap = useCallback((i: number) => cb.current.onMap(i), []);
+  // Plan PDF: the layout's documents in the viewer (full screen over the list, which stays as it is)
+  const [planDocs, setPlanDocs] = useState<PlanDocument[] | null>(null);
+  const openPlan = useCallback((docs: PlanDocument[]) => { cb.current.onOpenDocs?.(docs); setPlanDocs(docs); }, []);
+  // Pages shown: enough for the card opened before the map (Back), else the first 10
+  const [shown, setShown] = useState(() => Math.max(LAY_PAGE, Math.ceil(((initialOpenIdx ?? -1) + 1) / LAY_PAGE) * LAY_PAGE));
   if (loading) return <LayoutsSkel />;
   if (error) return isLockError(error) ? <LockedBox error={error} what="sanctioned layouts" onUpgrade={onUpgrade} />
     : <LoadFailed what="layouts" onRetry={onRetry} />;
   const layouts = data?.layouts ?? [];
-  const km = (data?.radius_m ?? 1000) / 1000;
-  if (!layouts.length) return <Note>{`No sanctioned layouts found within ${km} km`}</Note>;
+  const radius = data?.radius_m ?? 1000;
+  const within = radius < 1000 ? `${Math.round(radius)} m` : `${Number((radius / 1000).toFixed(1))} km`;
+  if (!layouts.length) return <Note>{`No sanctioned layouts found within ${within}`}</Note>;
+  const count = Math.min(shown, layouts.length);
+  const left = layouts.length - count;
+  const next = Math.min(LAY_PAGE, left);
   return (
     <View style={{ gap: 8 }}>
-      <View style={s.box}>
-        {layouts.map((l, i) => {
-          const open = openIdx === i;
-          const fin = String(l.status ?? '').toUpperCase() === 'FINAL';
-          const meta = [
-            l.plots != null ? `${l.plots} plots` : null,
-            l.area_ha != null ? `${l.area_ha} ha` : null,
-            l.year_label || null,
-          ].filter(Boolean) as string[];
-          return (
-            <View key={i} style={[i > 0 && s.rowLine, { backgroundColor: open ? '#fbfcfe' : '#fff' }]}>
-              <Pressable onPress={() => setOpenIdx(open ? null : i)} accessibilityState={{ expanded: open }}
-                style={({ pressed }) => [s.layHead, pressed && { backgroundColor: '#fafbfc' }]}>
-                <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                  <View style={s.layTitleRow}>
-                    <Text style={s.layName} numberOfLines={1}>{l.name}</Text>
-                    {!!l.status && (
-                      <Text style={[s.layStatus, l.status_color
-                        // The server's colour: text in it on a light tint of it (12%)
-                        ? { color: l.status_color, backgroundColor: `${l.status_color}1f` }
-                        : fin ? { color: '#15803d', backgroundColor: '#eaf7ef' } : { color: '#9a5b00', backgroundColor: '#fff4e0' }]}>
-                        {String(l.status).toUpperCase()}
-                      </Text>
-                    )}
-                  </View>
-                  {!!l.lp_number && <Text style={s.layLp}>{l.lp_number}</Text>}
-                  <View style={s.layMeta}>
-                    {l.distance_m != null && (
-                      <Text style={s.layMetaText}><Text style={{ fontFamily: fonts.bold, color: DARK }}>{fmtDistance(l.distance_m)}</Text>{l.direction ? ` ${l.direction}` : ''}</Text>
-                    )}
-                    {meta.map((t) => <Text key={t} style={s.layMetaText}>{t}</Text>)}
-                  </View>
-                </View>
-                <ChevronDown size={16} color="#9aa1ab" strokeWidth={2} style={{ marginTop: 2, transform: [{ rotate: open ? '180deg' : '0deg' }] }} />
-              </Pressable>
-              {open && (
-                <View style={s.layBody}>
-                  {!!l.facts?.length && (
-                    <View style={s.layFacts}>
-                      {l.facts.map((f, j) => (
-                        <View key={j} style={s.layFact}>
-                          <Text style={s.layFactKey}>{f.label}</Text>
-                          <Text style={s.layFactValue}>{f.value}</Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
-                  {!!l.amenities?.length && (
-                    <View style={s.layTags}>
-                      {l.amenities.map((t, j) => <Text key={j} style={s.layTag}>{t}</Text>)}
-                    </View>
-                  )}
-                  <View style={s.layFoot}>
-                    <Text style={s.layBy} numberOfLines={2}>{l.authority ? `Sanctioned by ${l.authority}` : ''}</Text>
-                    {hasOutline(l) && (
-                      <Pressable onPress={() => onMap(i)} accessibilityRole="button"
-                        style={({ pressed }) => [s.layMapBtn, pressed && { backgroundColor: '#eef3fb' }]}>
-                        <MapPin size={13} color={BLUE} strokeWidth={2.2} />
-                        <Text style={s.layMapText}>View on map</Text>
-                      </Pressable>
-                    )}
-                  </View>
-                </View>
-              )}
-            </View>
-          );
-        })}
+      <View style={{ gap: 8 }}>
+        {layouts.slice(0, count).map((l, i) => (
+          <LayoutRow key={i} l={l} i={i} open={openIdx === i} onToggle={toggle} onMap={showOnMap} onPlan={openPlan} />
+        ))}
+        {left > 0 && (
+          <>
+            <Text style={s.layCount}>Showing {count} of {layouts.length}</Text>
+            <Pressable onPress={() => setShown((n) => n + LAY_PAGE)} accessibilityRole="button"
+              style={({ pressed }) => [s.layMoreBtn, pressed && { backgroundColor: '#eef3fb' }]}>
+              <ChevronDown size={14} color={BLUE} strokeWidth={2.2} />
+              <Text style={s.layMoreText}>Load {next} more layout{next > 1 ? 's' : ''}</Text>
+            </Pressable>
+          </>
+        )}
       </View>
       {layouts.some(hasOutline) && (
         <Pressable onPress={onShowAll} accessibilityRole="button" style={({ pressed }) => [s.layAllBtn, pressed && { backgroundColor: '#eef3fb' }]}>
@@ -424,9 +473,122 @@ export function LayoutsList({ data, loading, error, onUpgrade, onMap, onShowAll,
       <Text style={s.laySource}>
         {data?.source_note ?? 'Source: PMRDA / Collector layout sanction records. Verify with the sanctioning authority before purchase.'}
       </Text>
+      {planDocs && <PlanPdfViewer docs={planDocs} onClose={() => setPlanDocs(null)} />}
     </View>
   );
 }
+
+/** "Sanctioned by <b>Pune Metropolitan…</b>", as the web app (DesktopLandInsights SanctionedBy): a long name (over
+ *  20 letters and 2 words) shows its first two words, a very long word is cut where the line ends; a tap shows it all
+ *  (and a second tap shortens it again) */
+function SanctionedBy({ name }: { name: string }) {
+  const [full, setFull] = useState(false);
+  const words = name.split(/\s+/).filter(Boolean);
+  const whole = words.join(' ');
+  const long = words.length > 2 && whole.length > 20;
+  const cut = !long && whole.length > 28;
+  if (!long && !cut) return <Text style={s.layBy}>Sanctioned by <Text style={s.layByAuth}>{whole}</Text></Text>;
+  return (
+    <Text style={s.layBy} onPress={() => setFull((f) => !f)} numberOfLines={cut && !full ? 1 : undefined}
+      accessibilityRole="button" accessibilityLabel={`Sanctioned by ${whole}`} accessibilityState={{ expanded: full }}>
+      Sanctioned by <Text style={s.layByAuth}>
+        {full || cut ? whole : `${words.slice(0, 2).join(' ').replace(/[\s,;:.\-–—(]+$/, '')}…`}
+      </Text>
+    </Text>
+  );
+}
+
+/** One layout (closed: the head; open: facts, Roads, Sanctioned by, buttons). Memoised: rows already drawn
+ *  don't draw again when more are added or another row opens */
+const LayoutRow = memo(function LayoutRow({ l, i, open, onToggle, onMap, onPlan }: {
+  l: SanctionedLayout; i: number; open: boolean; onToggle: (i: number) => void; onMap: (i: number) => void;
+  onPlan: (docs: PlanDocument[]) => void;
+}) {
+  // The badge: the property type in its colour; without one, the status in grey. The card, tile and icon follow it.
+  const badge = l.ptype ?? l.status ?? null;
+  const th = ptypeTheme(l.ptype);
+  const area = areaSqm(l);
+  const meta = [
+    l.plots != null ? `${l.plots} Flats/Apts` : null,
+    area != null && area > 0 ? sqm(area) : null,
+    l.year_label ? (/^\d{4}$/.test(l.year_label) ? `Sanctioned ${l.year_label}` : l.year_label) : null,
+  ].filter(Boolean) as string[];
+  const facts = open ? layoutFacts(l) : [];
+  const roads = l.roads ?? [];
+  // As the web: "Plan PDF", or "Plan file" when none looks like a PDF; several: "Plan PDFs (3)"
+  const docs = l.documents ?? [];
+  const docsLabel = docs.some((d) => d.pdf) ? 'Plan PDF' : 'Plan file';
+  return (
+    <View style={[s.layCard, { backgroundColor: th.card, borderColor: th.border }]}>
+      <Pressable onPress={() => onToggle(i)} accessibilityState={{ expanded: open }}
+        style={({ pressed }) => [s.layHead, pressed && { backgroundColor: 'rgba(20,24,31,0.03)' }]}>
+        {/* design: the type's tile (32, radius 9) with the layout icon in the type's colour */}
+        <View style={[s.layTile, { backgroundColor: th.bg }]}>
+          <Svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke={th.c} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+            <Path d="M3 3h18v18H3zM3 10h18M12 10v11" />
+          </Svg>
+        </View>
+        <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+          <View style={s.layTitleRow}>
+            <Text style={s.layName} numberOfLines={1}>{l.name}</Text>
+            {!!badge && <Text style={[s.layStatus, { color: th.c, backgroundColor: th.bg }]}>{badge}</Text>}
+          </View>
+          {!!l.lp_number && <Text style={s.layLp}>{l.lp_number}</Text>}
+          {meta.length > 0 && (
+            <View style={s.layMeta}>
+              {meta.map((t) => <Text key={t} style={s.layMetaText}>{t}</Text>)}
+            </View>
+          )}
+        </View>
+        <ChevronDown size={16} color="#9aa1ab" strokeWidth={2} style={{ marginTop: 2, transform: [{ rotate: open ? '180deg' : '0deg' }] }} />
+      </Pressable>
+      {open && (
+        <View style={s.layBody}>
+          {facts.length > 0 && (
+            <View style={s.layFacts}>
+              {facts.map((f, j) => (
+                <View key={j} style={s.layFact}>
+                  <Text style={s.layFactKey}>{f.label}</Text>
+                  <Text style={s.layFactValue}>{f.value}</Text>
+                </View>
+              ))}
+            </View>
+          )}
+          {roads.length > 0 && (
+            // design: one line — "Roads", then each road (the side's letter, then the road); wraps only if they don't fit
+            <View style={s.layRoads}>
+              <Text style={s.layFactKey}>Roads</Text>
+              {roads.map((r, j) => (
+                <Text key={j} style={s.layRoad}>
+                  {!!r.direction && <Text style={s.layRoadDir}>{r.direction.charAt(0).toUpperCase() + ' '}</Text>}
+                  <Text style={s.layRoadText}>{r.text}</Text>
+                </Text>
+              ))}
+            </View>
+          )}
+          <View style={s.layFoot}>
+            {l.authority ? <SanctionedBy name={l.authority} /> : <Text style={s.layBy} />}
+            {docs.length > 0 && (
+              <Pressable onPress={() => onPlan(docs)}
+                accessibilityRole="button" accessibilityLabel={`View layout plan${docs.length > 1 ? `s (${docs.length})` : ''}`}
+                style={({ pressed }) => [s.layMapBtn, pressed && { backgroundColor: '#eef3fb' }]}>
+                <FileIcon />
+                <Text style={s.layMapText}>{docs.length > 1 ? `${docsLabel}s (${docs.length})` : docsLabel}</Text>
+              </Pressable>
+            )}
+            {hasOutline(l) && (
+              <Pressable onPress={() => onMap(i)} accessibilityRole="button"
+                style={({ pressed }) => [s.layMapBtn, pressed && { backgroundColor: '#eef3fb' }]}>
+                <MapPin size={13} color={BLUE} strokeWidth={2.2} />
+                <Text style={s.layMapText}>View on map</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      )}
+    </View>
+  );
+});
 
 /** "Could not load …" with Try again (a failed load: no internet or a server error) */
 function LoadFailed({ what, onRetry }: { what: string; onRetry?: () => void }) {
@@ -438,35 +600,6 @@ function LoadFailed({ what, onRetry }: { what: string; onRetry?: () => void }) {
           <Text style={s.layAllText}>Try again</Text>
         </Pressable>
       )}
-    </View>
-  );
-}
-
-// ── What can I build here? ───────────────────────────────────────────────────────────────────────
-
-/** The server's answer as it comes: label / value cards (as the layout facts) and notes under them */
-export function BuildPanel({ data, loading, error, onUpgrade, onRetry }: {
-  data?: BuildReply | null; loading: boolean; error?: string; onUpgrade?: () => void; onRetry?: () => void;
-}) {
-  if (loading) return <LayoutsSkel />;
-  if (error) return isLockError(error) ? <LockedBox error={error} what="what you can build" onUpgrade={onUpgrade} />
-    : <LoadFailed what="building rules" onRetry={onRetry} />;
-  if (!data || (!data.items.length && !data.notes.length)) {
-    return data?.summary ? null : <Note>No building rules found for this plot</Note>;
-  }
-  return (
-    <View style={{ gap: 10 }}>
-      {data.items.length > 0 && (
-        <View style={s.layFacts}>
-          {data.items.map((f, j) => (
-            <View key={j} style={s.layFact}>
-              <Text style={s.layFactKey}>{f.label}</Text>
-              <Text style={s.layFactValue}>{f.value}</Text>
-            </View>
-          ))}
-        </View>
-      )}
-      {data.notes.map((n, j) => <Text key={j} style={s.laySource}>{n}</Text>)}
     </View>
   );
 }
@@ -721,14 +854,17 @@ export function OwnersList({ info, onUpgrade, onLocked, bare = false }: {
             </View>
           );
         })}
+        {/* Adding the rest: skeleton rows (as the table's loading rows) under the drawn ones until every owner is in */}
+        {growing && [0.1, 0.2, 0.3].slice(0, Math.min(3, owners.length - count)).map((d, i) => (
+          <View key={`sk${i}`} style={[s.ownRow, s.ownLine]} accessibilityRole="progressbar" accessibilityLabel={i ? undefined : 'Loading owners'}>
+            <View style={s.ownNameCell}><Skel w={i === 1 ? '72%' : '82%'} h={10} r={7} d={d} style={{ backgroundColor: OWN_SKEL }} /></View>
+            <Skel h={10} r={5} d={d + 0.1} style={[s.ownArea, { backgroundColor: OWN_SKEL }]} />
+            <Skel h={10} r={5} d={d + 0.2} style={[s.ownCell, { backgroundColor: OWN_SKEL }]} />
+            <Skel h={10} r={5} d={d} style={[s.ownCell, { backgroundColor: OWN_SKEL }]} />
+          </View>
+        ))}
       </View>
-      {more > 0 && (growing ? (
-        // Adding the rest: a loader in the link's place until every owner is drawn
-        <View style={s.moreLoading} accessibilityRole="progressbar" accessibilityLabel="Loading owners">
-          <ActivityIndicator size="small" color={BLUE} />
-          <Text style={s.moreLoadingText}>Loading {owners.length - count} more owner…</Text>
-        </View>
-      ) : (
+      {more > 0 && (growing ? null : (
         <Pressable hitSlop={6} style={{ alignSelf: 'center' }}
           onPress={() => { if (all) { setTarget(SHOWN); setCount(SHOWN); } else setTarget(owners.length); }}>
           <Text style={s.more}>{all ? 'Show less' : `+${more} more owner`}</Text>
@@ -762,8 +898,20 @@ const s = StyleSheet.create({
   fieldKey: { fontSize: 12, fontFamily: fonts.regular, color: MUTED },
   fieldValue: { flexShrink: 1, textAlign: 'right', fontSize: 12, fontFamily: fonts.bold, color: DARK },
   waterBody: { fontSize: 12, fontFamily: fonts.bold, color: DARK },
+  // Electric lines' safety note under its rows (web: 11px, muted)
+  riskNote: { marginTop: 4, fontSize: 11, lineHeight: 16, fontFamily: fonts.regular, color: MUTED },
   // Sanctioned layouts (design secPop "layout")
   layHead: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 10 },
+  // tt.html: each layout its own card, 1 px border and background in the type's tint, radius 12, 8 apart
+  layCard: { borderWidth: 1, borderRadius: 12, overflow: 'hidden' },
+  layTile: { width: 32, height: 32, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  // "Showing 20 of 24" 11 SemiBold #4a5260; "Load 4 more layouts" 40 tall, dashed #cfdcf0, radius 12, 13 Bold blue
+  layCount: { fontSize: 11, fontFamily: fonts.semibold, color: '#4a5260' },
+  layMoreBtn: {
+    height: 40, borderRadius: 12, borderWidth: 1, borderStyle: 'dashed', borderColor: '#cfdcf0', backgroundColor: '#fff',
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 6,
+  },
+  layMoreText: { fontSize: 13, fontFamily: fonts.bold, color: BLUE },
   layTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   layName: { flexShrink: 1, fontSize: 13, fontFamily: fonts.bold, color: DARK },
   layStatus: { fontSize: 10, fontFamily: fonts.extrabold, letterSpacing: 0.3, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 5, overflow: 'hidden' },
@@ -772,18 +920,23 @@ const s = StyleSheet.create({
   layMetaText: { fontSize: 11, fontFamily: fonts.regular, color: '#4a5260' },
   layBody: { paddingHorizontal: 10, paddingBottom: 10, gap: 8 },
   layFacts: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
-  layFact: { flexBasis: '45%', flexGrow: 1, maxWidth: '49%', backgroundColor: '#f5f7fb', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6 },
-  layFactKey: { fontSize: 10, fontFamily: fonts.bold, color: MUTED },
+  layFact: { flexBasis: '45%', flexGrow: 1, maxWidth: '49%', backgroundColor: '#f4f7fb', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6 },
+  layFactKey: { fontSize: 11, fontFamily: fonts.bold, color: '#4a5260' },
   layFactValue: { fontSize: 12, fontFamily: fonts.extrabold, color: DARK },
-  layTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
-  layTag: { fontSize: 11, fontFamily: fonts.semibold, color: '#14532d', backgroundColor: '#eaf7ef', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6, overflow: 'hidden' },
-  layFoot: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  layBy: { flex: 1, fontSize: 11, fontFamily: fonts.regular, color: MUTED },
+  // design Roads strip: "Roads" then each road, direction Bold #4a5260, road ExtraBold #14181f
+  // design: one row, wrapping, 4 / 12 apart, on #f4f7fb (radius 8, padding 6 / 8)
+  layRoads: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 12, rowGap: 4, backgroundColor: '#f4f7fb', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 6 },
+  layRoad: { fontSize: 12 },
+  layRoadDir: { fontFamily: fonts.bold, color: '#4a5260' },
+  layRoadText: { fontFamily: fonts.extrabold, color: DARK },
+  layFoot: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 6 },
+  layBy: { flex: 1, minWidth: 0, fontSize: 11, fontFamily: fonts.regular, color: MUTED },
+  layByAuth: { fontFamily: fonts.bold, color: '#4a5260' },
   layMapBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 30, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#fff' },
   layMapText: { fontSize: 12, fontFamily: fonts.bold, color: BLUE },
   layAllBtn: { height: 44, borderRadius: 12, borderWidth: 1, borderColor: '#cfdcf0', backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   layAllText: { fontSize: 13, fontFamily: fonts.bold, color: BLUE },
-  laySource: { fontSize: 11, fontFamily: fonts.regular, color: '#9aa1ab' },
+  laySource: { fontSize: 11, fontFamily: fonts.regular, color: '#4a5260' },
   // Advantages (design secPop "plus")
   plusHead: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 10, paddingVertical: 9, backgroundColor: '#fff' },
   plusName: { fontSize: 13, fontFamily: fonts.bold, color: DARK },
@@ -843,6 +996,4 @@ const s = StyleSheet.create({
   ownName: { paddingVertical: 5, fontSize: 12, lineHeight: 16, fontFamily: fonts.bold, color: DARK },
   ownAreaText: { textAlign: 'center', fontSize: 13, fontFamily: fonts.extrabold, color: BLUE },
   ownTd: { textAlign: 'center', fontSize: 13, fontFamily: fonts.semibold, color: DARK },
-  moreLoading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, height: 20 },
-  moreLoadingText: { fontSize: 12, fontFamily: fonts.semibold, color: MUTED },
 });

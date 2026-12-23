@@ -1,5 +1,6 @@
 import { planJson } from '@/lib/planRequest';
 import type { Parcel } from '@/lib/types';
+import { cleanDocument, type PlanDocument } from './planDocuments';
 
 // Same endpoints as the web panels (note: owners uses a single /api prefix)
 const ROOT = 'https://plotmitra.geopulsea.com/api';
@@ -17,7 +18,9 @@ export type ParcelInfo = {
 export type Geometry =
   | { type: 'Point'; coordinates: [number, number] }
   | { type: 'LineString'; coordinates: [number, number][] }
-  | { type: 'Polygon'; coordinates: [number, number][][] };
+  | { type: 'Polygon'; coordinates: [number, number][][] }
+  // A plot made of several pieces (its outline sent for the zone)
+  | { type: 'MultiPolygon'; coordinates: [number, number][][][] };
 
 export const zoneKey = (g: Geometry | null) => (g ? `zone|${JSON.stringify(g)}` : null);
 export const fetchZone = (g: Geometry) =>
@@ -85,16 +88,37 @@ export type SanctionedLayout = {
   authority?: string | null;
   facts?: { label: string; value: string }[] | null;
   amenities?: string[] | null;
-  /** The layout's outline (GeoJSON, 4326): drawn by "View on map" */
-  geometry?: { type: 'Polygon'; coordinates: number[][][] } | { type: 'MultiPolygon'; coordinates: number[][][][] } | null;
+  /** design badge: "Commercial" | "Residential" | "Industrial" | "Public amenity" | any other (null → the status) */
+  ptype?: string | null;
+  /** The layout's area in sq m when the server sends it (else worked out from area_ha) */
+  area_sqm?: number | null;
+  /** Permissible built-up area in sq m (design fact "Permissible FSI") */
+  permissible_fsi_sqm?: number | null;
+  /** design "Roads" strip: direction (N, NE, …) and the road */
+  roads?: { direction: string | null; text: string }[];
+  /** design "Plan PDF": the layout's documents (server paths and http(s) links, as the web app) */
+  documents?: PlanDocument[];
+  /** The layout on the map (GeoJSON, 4326): an outline, or a point; drawn by "View on map" */
+  geometry?: LayoutGeometry | null;
 };
+export type LayoutGeometry =
+  | { type: 'Polygon'; coordinates: number[][][] }
+  | { type: 'MultiPolygon'; coordinates: number[][][][] }
+  | { type: 'Point'; coordinates: number[] };
 /** radius_m: the radius the server searched (it picks it); source_note: the line under the list (null → the app's own) */
 export type LayoutsReply = { radius_m: number; layouts_found: number; layouts: SanctionedLayout[]; source_note?: string | null };
+
+/**
+ * Layouts endpoint. Development builds only: EXPO_PUBLIC_LAYOUTS_URL in .env points it at a local backend
+ * (e.g. http://192.168.1.10:8004/api/layouts/nearby) while everything else stays on the live server.
+ * Production builds always use the live server, whatever .env says.
+ */
+const LAYOUTS_URL = (__DEV__ && process.env.EXPO_PUBLIC_LAYOUTS_URL) || `${ROOT}/api/layouts/nearby`;
 
 export const layoutsKey = (g: Geometry | null) => (g ? `layouts|${JSON.stringify(g)}` : null);
 export const fetchLayouts = (g: Geometry) =>
   // No radius sent: the server searches its own configured radius and answers it in radius_m
-  planJson<unknown>(`${ROOT}/api/layouts/nearby`, { method: 'POST', body: JSON.stringify({ geometry: g }) })
+  planJson<unknown>(LAYOUTS_URL, { method: 'POST', body: JSON.stringify({ geometry: g }) })
     .then(cleanLayouts);
 
 // ── Server answers made safe to draw ─────────────────────────────────────────────────────────────
@@ -137,8 +161,11 @@ const cleanStrings = (v: unknown) => list(v).map(text).filter((t): t is string =
 const validRing = (r: unknown): r is number[][] => Array.isArray(r) && r.length >= 4 && r.every((p) =>
   Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90);
 const validPolygon = (rings: unknown) => Array.isArray(rings) && rings.length > 0 && rings.every(validRing);
-/** The outline if it is a Polygon / MultiPolygon in lng/lat degrees, else null (no "View on map") */
+/** The point or outline (Point / Polygon / MultiPolygon) in lng/lat degrees, else null (no "View on map") */
 const cleanGeometry = (g: any): SanctionedLayout['geometry'] => {
+  const p = g?.coordinates;
+  if (g?.type === 'Point' && Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1])
+    && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90) return { type: 'Point', coordinates: [p[0], p[1]] };
   if (g?.type === 'Polygon' && validPolygon(g.coordinates)) return { type: 'Polygon', coordinates: g.coordinates };
   if (g?.type === 'MultiPolygon' && Array.isArray(g.coordinates) && g.coordinates.length > 0 && g.coordinates.every(validPolygon)) {
     return { type: 'MultiPolygon', coordinates: g.coordinates };
@@ -165,6 +192,16 @@ function cleanLayouts(raw: unknown): LayoutsReply {
         authority: text(l.authority),
         facts: cleanFacts(l.facts),
         amenities: cleanStrings(l.amenities),
+        // The server's "project_type" (Commercial / Residential / …); "ptype" as the design names it
+        ptype: text(l.project_type) ?? text(l.ptype),
+        area_sqm: round(num(l.area_sqm), 0),
+        permissible_fsi_sqm: round(num(l.permissible_fsi_sqm), 2),
+        roads: list(l.roads).flatMap((r) => {
+          const t = text((r as any)?.text);
+          return t ? [{ direction: text((r as any)?.direction), text: t }] : [];
+        }),
+        // An address as text, or { url, name, title, size_bytes }; "/api/layouts/…" paths too (as the web app)
+        documents: list(l.documents).flatMap((d) => cleanDocument(d) ?? []),
         geometry: cleanGeometry(l.geometry),
       };
     });
@@ -176,20 +213,6 @@ function cleanLayouts(raw: unknown): LayoutsReply {
     source_note: text(r.source_note),
   };
 }
-
-// ── What can I build here? (backend build/permitted) ────────────────────────────────────────────
-// A general answer the server fills as it likes: a headline, label / value rows and notes. New rows or notes
-// on the server show in the app without an app update.
-
-export type BuildReply = { summary: string | null; items: { label: string; value: string }[]; notes: string[] };
-
-export const buildKey = (g: Geometry | null) => (g ? `build|${JSON.stringify(g)}` : null);
-export const fetchBuild = (g: Geometry) =>
-  planJson<unknown>(`${ROOT}/api/build/permitted`, { method: 'POST', body: JSON.stringify({ geometry: g }) })
-    .then((raw): BuildReply => {
-      const r = (raw ?? {}) as Record<string, unknown>;
-      return { summary: text(r.summary), items: cleanFacts(r.items), notes: cleanStrings(r.notes) };
-    });
 
 /** Maharashtra ASR years run April → March; latest first */
 export function financialYears(startYear = 2015) {

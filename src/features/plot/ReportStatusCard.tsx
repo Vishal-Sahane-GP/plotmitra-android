@@ -7,6 +7,7 @@ import { X } from 'lucide-react-native';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
 import { usePresence } from '@/components/ui';
+import { FAB_RISE } from '@/features/map/NavBar';
 import { reportJob, useReportJob, type ReportState } from './reportJob';
 
 /**
@@ -30,8 +31,10 @@ const BLUE = '#004aad';
 /**
  * `docked`: Land Insights is open, so the card sits at the very bottom over the sheet, full width
  * with rounded top corners, as in the design (its "Generate report" button is under it).
+ * `dockBottom`: the plot's Insights page (on the nav bar) is open: docked on the nav bar instead, under it in
+ * drawing order so the raised Premium button stays in front, with room for it (website design).
  */
-export function ReportStatusCard({ bottom, docked }: { bottom: number; docked?: boolean }) {
+export function ReportStatusCard({ bottom, docked, dockBottom }: { bottom: number; docked?: boolean; dockBottom?: number }) {
   const insets = useSafeAreaInsets();
   const job = useReportJob();
   const visible = job.status !== 'idle';
@@ -68,7 +71,7 @@ export function ReportStatusCard({ bottom, docked }: { bottom: number; docked?: 
   if (!mounted || shown.status === 'idle') return null;
 
   return (
-    <Animated.View {...pan.panHandlers} style={[s.card, docked ? [s.docked, { paddingBottom: 12 + insets.bottom }] : { bottom }, { opacity: anim, transform: [
+    <Animated.View {...pan.panHandlers} style={[s.card, docked ? (dockBottom != null ? [s.docked, s.dockedOnNav, { bottom: dockBottom, paddingBottom: 12 + FAB_RISE }] : [s.docked, { paddingBottom: 12 + insets.bottom }]) : { bottom }, { opacity: anim, transform: [
       { translateX: dx },
       { translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [16, 0] }) },
     ] }]}>
@@ -256,6 +259,8 @@ const s = StyleSheet.create({
     left: 0, right: 0, bottom: 0, borderRadius: 0, borderTopLeftRadius: 16, borderTopRightRadius: 16,
     boxShadow: '0px -4px 14px rgba(20,24,40,0.1)',
   },
+  // Over the Insights page (48) and under the nav bar (50, elevation 18)
+  dockedOnNav: { zIndex: 49, elevation: 17 },
   title: { fontSize: 14, fontFamily: fonts.bold, color: '#14181f' },
   sub: { fontSize: 12, fontFamily: fonts.regular, color: '#6b7380' },
   ring: { width: 20, height: 20, borderRadius: 10, borderWidth: 2.5, borderColor: '#dfe9f7', borderTopColor: BLUE },

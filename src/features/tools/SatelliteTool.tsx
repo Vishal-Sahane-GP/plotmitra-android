@@ -7,6 +7,7 @@ import { SkGroup, SkLine, Skel } from '@/components/Skeleton';
 import { Gradient } from '@/components/Gradient';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
+import { analytics } from '@/lib/analytics';
 import { kv } from '@/lib/kv';
 import { getValidAccessToken } from '@/lib/api';
 import { isPlanActive } from '@/lib/plans';
@@ -177,7 +178,11 @@ export function SatelliteTool() {
                     <Text style={s.gateText}>You&apos;ve used your 5 free sessions. Upgrade to continue.</Text>
                   </View>
                   <View style={{ alignSelf: 'stretch', paddingHorizontal: 12, alignItems: 'center', gap: 8 }}>
-                    <Pressable style={[s.gateBtn, { alignSelf: 'stretch' }]} onPress={() => events.openPayment.emit('basic')}>
+                    <Pressable style={[s.gateBtn, { alignSelf: 'stretch' }]} onPress={() => {
+                      // Analytics, as the web app (dp.jsx): locked_tap "Satellite history"
+                      analytics.trackEvent('locked_tap', 'interaction', 'Satellite history', { feature: 'satellite_history' });
+                      events.openPayment.emit('basic');
+                    }}>
                       <Gradient from="#f59e0b" to="#d97706" /><Text style={s.gateBtnText}>Upgrade Plan 👑</Text>
                     </Pressable>
                     <Text style={s.gateNote}>Basic & Pro plans available</Text>

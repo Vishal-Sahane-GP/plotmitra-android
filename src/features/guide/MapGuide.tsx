@@ -1,21 +1,15 @@
 import { useEffect, useState, type ComponentRef, type RefObject } from 'react';
-import { AccessibilityInfo, Animated, AppState, Easing, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, AppState, Easing, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { BlurView } from 'expo-blur';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { useBackClose, usePresence } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
+import { GuideMapDemo } from './GuideMapDemo';
 
-// plotmitrafront MapGuideTooltip.jsx: "Zoom in to explore" card with a pinch animation and a Next button
+// plotmitrafront MapGuideTooltip.jsx: "Zoom in to explore" card with the moving map (GuideMapDemo, as the web's;
+// replaced the photo with the pinch hand and ring, user's choice 2026-12-23) and a Next button
 
-// Card width, and the guide image's size on it (238 × 212 file, 8% wider than the card, same shape)
 const CARD_W = 290;
-const IMG_W = Math.round(CARD_W * 1.08);
-const IMG_H = Math.round(IMG_W * (212 / 238));
-// The file's top white strip (~8px of 212), scaled, plus a little margin
-const IMG_TOP_CROP = Math.round((IMG_W / 238) * 8) + 2;
-
-// framer-motion's 'easeInOut'
-const EASE_IN_OUT = Easing.bezier(0.42, 0, 0.58, 1);
 
 /** Android "Remove animations" (and iOS Reduce Motion) */
 function useReduceMotion() {
@@ -37,14 +31,11 @@ export function MapGuide({ visible, onClose, blurTarget }: { visible: boolean; o
   const { mounted, anim } = usePresence(visible);
   // Android back closes the guide, like Next (design: closeGuide)
   useBackClose(visible, onClose);
-  const [pinch] = useState(() => new Animated.Value(0));
-  // Glowing ring around the hand: 0 → 1 → 0 every 1.6s until Next (user's choice, 2026-12-11; was two fading ripples)
-  const [glow] = useState(() => new Animated.Value(0));
   const [shine] = useState(() => new Animated.Value(0));
   const [arrow] = useState(() => new Animated.Value(0));
   const reduceMotion = useReduceMotion();
 
-  // The pinch hand keeps moving until Next: Android can stop native-driven loops while the app is in
+  // The button's shine and arrow keep moving until Next: Android can stop native-driven loops while the app is in
   // the background (WhatsApp, home button), so they are restarted on return and whenever one ends early.
   const [run, setRun] = useState(0);
   useEffect(() => {
@@ -57,20 +48,10 @@ export function MapGuide({ visible, onClose, blurTarget }: { visible: boolean; o
     if (!visible) return;
     let alive = true;
     let retry: ReturnType<typeof setTimeout> | undefined;
-    [pinch, shine, arrow].forEach((v) => v.setValue(0));
-    // Animations off on the phone: the ring stays still at full glow (always visible), nothing loops
-    if (reduceMotion) { glow.setValue(1); return; }
-    glow.setValue(0);
+    [shine, arrow].forEach((v) => v.setValue(0));
+    // Animations off on the phone: nothing loops (the moving map shows one still moment)
+    if (reduceMotion) return;
     const all = [
-      // framer keyframes [0, peak, 0] with 'easeInOut': each half eases on its own, so the fingers rest at the peak
-      Animated.loop(Animated.sequence([
-        Animated.timing(pinch, { toValue: 1, duration: 1000, easing: EASE_IN_OUT, useNativeDriver: true }),
-        Animated.timing(pinch, { toValue: 0, duration: 1000, easing: EASE_IN_OUT, useNativeDriver: true }),
-      ])),
-      Animated.loop(Animated.sequence([
-        Animated.timing(glow, { toValue: 1, duration: 800, easing: EASE_IN_OUT, useNativeDriver: true }),
-        Animated.timing(glow, { toValue: 0, duration: 800, easing: EASE_IN_OUT, useNativeDriver: true }),
-      ])),
       Animated.loop(Animated.sequence([Animated.timing(shine, { toValue: 1, duration: 1800, easing: Easing.linear, useNativeDriver: true }), Animated.delay(800)])),
       loop(arrow, 900),
     ];
@@ -83,25 +64,11 @@ export function MapGuide({ visible, onClose, blurTarget }: { visible: boolean; o
       if (retry) clearTimeout(retry);
       all.forEach((a) => a.stop());
     };
-  }, [visible, run, reduceMotion, pinch, glow, shine, arrow]);
+  }, [visible, run, reduceMotion, shine, arrow]);
 
   if (!mounted) return null;
   // 0 → 1 → 0 over one cycle
   const wave = (v: Animated.Value) => v.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0, 1, 0] });
-  // Moved on a View, not on the Text: native-driven transforms on Animated.Text don't show on Android
-  const finger = (dx: number, dy: number, rotate: string) => ({
-    transform: [
-      { translateX: pinch.interpolate({ inputRange: [0, 1], outputRange: [0, dx] }) },
-      { translateY: pinch.interpolate({ inputRange: [0, 1], outputRange: [0, dy] }) },
-      { rotate },
-      { scale: pinch.interpolate({ inputRange: [0, 1], outputRange: [1, 1.1] }) },
-    ],
-  });
-  // Ring: grows 1.0× → 1.15× and brightens 50% → 100% (never 0)
-  const haloStyle = {
-    opacity: glow.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }),
-    transform: [{ scale: glow.interpolate({ inputRange: [0, 1], outputRange: [1, 1.15] }) }],
-  };
 
   return (
     <Animated.View style={[StyleSheet.absoluteFill, s.overlay, { opacity: anim }]}>
@@ -129,18 +96,8 @@ export function MapGuide({ visible, onClose, blurTarget }: { visible: boolean; o
             </Defs>
             <Rect x="0" y="0" width="100%" height="100%" fill="url(#mapGuideBg)" />
           </Svg>
-          <Image source={require('../../../assets/images/map-guide.jpg')} style={s.image} resizeMode="cover" />
-          {/* Glowing blue ring around the hand, always visible, breathing until Next (user's choice, 2026-12-11):
-              only the soft 3.5px blue ring (the thin inner line was removed, user's choice, 2026-12-11) */}
-          {/* Ring + hand share one centre, in the middle of the picture */}
-          <View pointerEvents="none" style={s.center}>
-            <Animated.View style={[s.halo, haloStyle]} />
-            {/* One hand, two fingers spreading apart (pinch-zoom) */}
-            <View style={s.hand}>
-              <Animated.View collapsable={false} style={[s.finger, finger(20, -20, '-15deg')]}><Text style={[s.emoji, { fontSize: 30 }]}>👆</Text></Animated.View>
-              <Animated.View collapsable={false} style={[s.finger, finger(-18, 18, '150deg')]}><Text style={[s.emoji, { fontSize: 26 }]}>👆</Text></Animated.View>
-            </View>
-          </View>
+          {/* Moving map: zooms in, then shows the opacity slider, like a video (web GuideMapDemo) */}
+          <GuideMapDemo reduceMotion={reduceMotion} />
           {/* Fade into the white card. Transparency via stopOpacity: Android's SVG gradient ignores the
               alpha in an rgba() stopColor, which drew this strip as solid white (hard edge). */}
           <View style={s.fade}>
@@ -183,24 +140,7 @@ const s = StyleSheet.create({
   // Shadow on this wrapper, because the card inside clips (overflow hidden)
   cardWrap: { width: CARD_W, borderRadius: 24, backgroundColor: '#fff', boxShadow: '0px 32px 80px rgba(0,0,0,0.28), 0px 4px 20px rgba(0,0,0,0.1)' },
   card: { borderRadius: 24, overflow: 'hidden' },
-  imageWrap: { height: 170, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
-  // map-guide.jpg (238 × 212) has a white frame: shown 8% wider than the card, centred left to right and
-  // aligned to the top like the design, so the frame falls outside; 85% (web: 60%) so it isn't washed out
-  // (user's choice, 2026-12-11)
-  image: { position: 'absolute', top: -IMG_TOP_CROP, left: -(IMG_W - CARD_W) / 2, width: IMG_W, height: IMG_H, opacity: 0.85 },
-  // Soft blue halo just around the ring (2.5px band; was 3.5, user's choice 2026-12-16)
-  halo: { position: 'absolute', width: 98, height: 98, borderRadius: 49, borderWidth: 2.5, borderColor: 'rgba(11,74,162,0.25)' },
-  // Whole image area, centring the ring and the hand on the same point in the middle of the picture
-  // (the 20px-up shift was removed once the fade drew properly; user's choice, 2026-12-11)
-  center: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' },
-  // Emoji draw a little below the middle of their text box on Android: 4px up puts the hand on the ring's centre
-  hand: { width: 90, height: 90, alignItems: 'center', justifyContent: 'center', transform: [{ translateY: -4 }] },
-  finger: { position: 'absolute' },
-  // web: filter drop-shadow(0 3px 6px rgba(0,0,0,0.25)); padding keeps the shadow from being clipped
-  emoji: {
-    lineHeight: 34, padding: 6, textAlign: 'center',
-    textShadowColor: 'rgba(0,0,0,0.25)', textShadowOffset: { width: 0, height: 3 }, textShadowRadius: 6,
-  },
+  imageWrap: { height: 170, overflow: 'hidden' },
   fade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: 40 },
   body: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 20, alignItems: 'center', gap: 12 },
   title: { fontSize: 16, fontFamily: fonts.bold, color: '#14181f' },

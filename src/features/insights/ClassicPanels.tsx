@@ -5,12 +5,16 @@ import { Gradient } from '@/components/Gradient';
 import { SkGroup, SkLine, Skel } from '@/components/Skeleton';
 import { fonts } from '@/lib/fonts';
 import { isLockError } from '@/lib/planRequest';
+import { isPlanActive } from '@/lib/plans';
+import { useAuth } from '@/auth/AuthContext';
 import { useCachedRequest } from '@/lib/useCachedRequest';
 import {
   fetchOwners, fetchRates, fetchRisks, fetchZone, financialYears, ownersKey, ratesKey, risksKey, zoneKey,
   type Geometry, type ParcelInfo,
 } from './requests';
+import { ELECTRIC_NOTE } from '@/map/electricInfo';
 import { isWaterBody, WATER_BODY_TEXT } from './PlotPanels';
+import { isElectric, layerCount, layerTitle, specialBlocks } from './restrictionRows';
 
 // The Land Insights accordions as they look in the Play Store app (plotmitrafront `version1`:
 // KMLComponents/Ownerinfopanel.jsx, ReadyReckonerRatePanel.jsx + YearPill.jsx, AffectedLayerPanel.jsx).
@@ -207,7 +211,9 @@ export function ClassicRates({ info, onUpgrade, year: yearProp, onYear }: {
   const year = yearProp ?? ownYear;
   const setYear = (y: string) => { setOwnYear(y); onYear?.(y); };
   const key = ratesKey(info, year);
-  const { data, error, loading } = useCachedRequest<any>(key, () => fetchRates(info!, year));
+  // Basic and Pro only: without an active paid plan it is locked from the start and the rates aren't asked for
+  const paid = isPlanActive(useAuth().user);
+  const { data, error, loading } = useCachedRequest<any>(paid ? key : null, () => fetchRates(info!, year));
 
   const yearRow = (
     <View style={s.yearRow}>
@@ -217,7 +223,8 @@ export function ClassicRates({ info, onUpgrade, year: yearProp, onYear }: {
   );
 
   let body: ReactNode;
-  if (!key) body = <Empty>No data available</Empty>;
+  if (!paid) body = <Locked error="" what="rates" onUpgrade={onUpgrade} />;
+  else if (!key) body = <Empty>No data available</Empty>;
   else if (loading) body = <RatesSkel />;
   else if (error) {
     body = isLockError(error)
@@ -301,12 +308,15 @@ export function ClassicRisks({ geometry, onUpgrade }: { geometry: Geometry | nul
     <ScrollView style={{ maxHeight: 220, marginVertical: 4 }} nestedScrollEnabled contentContainerStyle={{ gap: 6 }}>
       {(data.results ?? []).map((r: any, i: number) => {
         const open = expanded === i;
+        // Electric lines / MIDC: their own rows (web AffectedLayerPanel); electric lines and water body count as one
+        const blocks = specialBlocks(r.layer, r.features ?? []);
+        const count = layerCount(r, isElectric(r.layer) || isWaterBody(r.layer));
         return (
           <View key={i} style={s.layer}>
             <Pressable onPress={() => setExpanded(open ? null : i)} style={({ pressed }) => [s.layerHead, pressed && { backgroundColor: '#f3f4f6' }]}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-                <Text style={s.layerName}>{r.layer}</Text>
-                <Text style={[s.badge, s.badgeRed]}>{r.count}</Text>
+                <Text style={s.layerName}>{layerTitle(r.layer)}</Text>
+                <Text style={[s.badge, s.badgeRed]}>{count}</Text>
               </View>
               <ChevronDown size={12} color="#9ca3af" style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }} />
             </Pressable>
@@ -315,7 +325,22 @@ export function ClassicRisks({ geometry, onUpgrade }: { geometry: Geometry | nul
                 <View style={s.feature}><Text style={[s.featureText, s.featureValue]}>{WATER_BODY_TEXT}</Text></View>
               </View>
             )}
-            {open && !isWaterBody(r.layer) && (
+            {open && !isWaterBody(r.layer) && blocks && (blocks.length > 0 || isElectric(r.layer)) && (
+              <View style={{ paddingHorizontal: 8, paddingVertical: 6, gap: 4 }}>
+                {blocks.map((rows, j) => (
+                  <View key={j} style={s.feature}>
+                    {rows.map(([k, v]) => (
+                      <Text key={k} style={s.featureText}>
+                        <Text>{k}: </Text>
+                        <Text style={s.featureValue}>{v}</Text>
+                      </Text>
+                    ))}
+                  </View>
+                ))}
+                {isElectric(r.layer) && <Text style={[s.featureText, { lineHeight: 15 }]}>{ELECTRIC_NOTE}</Text>}
+              </View>
+            )}
+            {open && !isWaterBody(r.layer) && !blocks && (
               <View style={{ paddingHorizontal: 8, paddingVertical: 6, gap: 4 }}>
                 {(r.features ?? []).map((f: Record<string, unknown>, j: number) => {
                   // Non-empty values; keys that differ only in case are shown once

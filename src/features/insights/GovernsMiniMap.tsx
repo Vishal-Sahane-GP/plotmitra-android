@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { AppState, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import {
   Camera, GeoJSONSource, Layer, Map as MapLibre, RasterSource, VectorSource, type CameraRef, type MapRef,
 } from '@maplibre/maplibre-react-native';
@@ -8,6 +8,7 @@ import { useMapState } from '@/map/MapContext';
 import { fonts } from '@/lib/fonts';
 import type { Governance } from '@/lib/governance';
 import type { Parcel } from '@/lib/types';
+import { SkGroup, Skel } from '@/components/Skeleton';
 
 // "Who governs this land?" sheet (design screenshot): the governing body's boundary filling the box (dashed line,
 // light fill, its short name just inside its top-left corner) and the plot in yellow with "Gut 260" under it.
@@ -426,7 +427,8 @@ export function GovernsMiniMap({ gov, parcel, onVillage, onTouching }: {
             paint={{ 'text-color': gov.c, 'text-halo-color': 'rgba(255,255,255,0.85)', 'text-halo-width': 1.2 }} />
         </GeoJSONSource>
       </MapLibre>
-      {!settled && <ActivityIndicator style={StyleSheet.absoluteFill} size="small" color={gov.c} />}
+      {/* Until the map has settled: a skeleton over the whole map box (the app's grey, fading) */}
+      {!settled && <View pointerEvents="none" style={StyleSheet.absoluteFill}><SkGroup style={{ flex: 1 }}><Skel h={0} r={0} style={{ width: '100%', height: '100%' }} /></SkGroup></View>}
       {/* Labels in the app's font (design), placed from the map once the view is final */}
       {settled && !moved && !!short && (
         <Text style={[s.area, { color: gov.c }, labels?.area ? { left: labels.area.x, top: labels.area.y } : s.areaCorner]} numberOfLines={1}>

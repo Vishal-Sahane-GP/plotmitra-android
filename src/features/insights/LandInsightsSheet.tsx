@@ -15,6 +15,7 @@ import Svg, { Circle as SvgCircle, Path } from 'react-native-svg';
 import { isLockError } from '@/lib/planRequest';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
+import { analytics } from '@/lib/analytics';
 import { parcelKey, type Parcel } from '@/lib/types';
 import { defaultBookmarkName } from '@/lib/bookmarks';
 import { useCachedRequest } from '@/lib/useCachedRequest';
@@ -28,15 +29,16 @@ import { googleMapsLink } from '@/features/plot/ShareLocationCard';
 import { useSaveParcel } from '@/features/plot/useSaveParcel';
 import { ClassicOwners, ClassicRates, ClassicRisks, useZone } from './ClassicPanels';
 import {
-  AdvantagesList, BuildPanel, estimate, fmtLakh, hasOutline, HeadSkel, isAdvantageHit, isRestrictionHit, LayoutsList, OwnersList, pickRate,
+  AdvantagesList, estimate, fmtLakh, hasOutline, isAdvantageHit, isRestrictionHit, LayoutsList, OwnersList, pickRate,
   RatesPanel, rateText, RisksList, shortYear,
 } from './PlotPanels';
 import {
-  buildKey, fetchBuild, fetchLayouts, fetchOwnerCount, fetchRates, fetchRisks, financialYears, isNotDeployed, layoutsKey, ownerCountKey,
-  ownersKey, parcelInfo, pointGeometry, ratesKey, risksKey, type BuildReply, type Geometry, type ParcelInfo, type SanctionedLayout,
+  fetchLayouts, fetchOwnerCount, fetchRates, fetchRisks, financialYears, isNotDeployed, layoutsKey, ownerCountKey,
+  ownersKey, parcelInfo, pointGeometry, ratesKey, risksKey, type Geometry, type ParcelInfo, type SanctionedLayout,
 } from './requests';
 import { inDegrees, parseKml, type KmlFeature } from './kml';
 import { GovernsCard } from './GovernsCard';
+import { HtZoneNote } from './HtZoneNote';
 import { SectionSheet } from './SectionSheet';
 import { SkGroup, SkLine, Skel } from '@/components/Skeleton';
 import { PopupOutlet, PopupProvider, PopupStore, usePopupOpen, useReduceMotion } from './PopupHost';
@@ -64,6 +66,7 @@ export function LandInsightsSheet({ visible, onClose, onCloseKeepPlot, onHeight,
   const showActions = isLoggedIn && !!parcel;
   // A selected plot (logged in): the design's plot layout — "Gut 260" header, summary cards, Generate report
   const plotView = isLoggedIn && !!parcel;
+  // On the plot page the toast sits above its footer (Generate report / Share location)
   const toast = useToast();
   // Save plot: the name bar under the header (design); closed for another plot or when the sheet closes
   const [naming, setNaming] = useState(false);
@@ -72,10 +75,11 @@ export function LandInsightsSheet({ visible, onClose, onCloseKeepPlot, onHeight,
   // Sanctioned layouts on the map (design "View on map" / "Show all layouts on map"): the sheet steps aside,
   // the outlines and names are drawn, and a pill at the top shows the name with Back (sheet again, layouts open)
   // and ✕. Only for the plot it was opened for, while Land Insights is open.
-  const [layMap, setLayMap] = useState<{ parcel: Parcel; label: string; layouts: SanctionedLayout[] } | null>(null);
+  // `ui`: the layouts list as it was left (open row, scroll), handed back on Back
+  const [layMap, setLayMap] = useState<{ parcel: Parcel; label: string; layouts: SanctionedLayout[]; ui: LayoutsUi } | null>(null);
   const layMapOn = !!layMap && layMap.parcel === parcel && visible;
   // The section ParcelView opens with (the layouts again after Back); `n` remounts it, so Back always reopens them
-  const [reopen, setReopen] = useState<{ card: CardKey | null; n: number }>({ card: null, n: 0 });
+  const [reopen, setReopen] = useState<{ card: CardKey | null; n: number; ui?: LayoutsUi }>({ card: null, n: 0 });
   if (namingFor.parcel !== parcel || namingFor.visible !== visible) {
     setNamingFor({ parcel, visible });
     setNaming(false); setSharing(false);
@@ -104,6 +108,7 @@ export function LandInsightsSheet({ visible, onClose, onCloseKeepPlot, onHeight,
     const pts: number[][] = [];
     shownLayouts.forEach((l) => {
       const g = l.geometry!;
+      if (g.type === 'Point') { pts.push(g.coordinates); return; }
       (g.type === 'Polygon' ? [g.coordinates] : g.coordinates).forEach((poly) => poly.forEach((ring) => ring.forEach((p) => pts.push(p))));
     });
     if (parcel) pts.push([parcel.coordinates.lng, parcel.coordinates.lat]);
@@ -117,13 +122,14 @@ export function LandInsightsSheet({ visible, onClose, onCloseKeepPlot, onHeight,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownLayouts, setLayoutShapes, fitBounds]);
-  const showLayouts = (layouts: SanctionedLayout[], which: number | 'all') => {
+  const showLayouts = (layouts: SanctionedLayout[], which: number | 'all', ui: LayoutsUi) => {
     if (!parcel) return;
     const drawn = which === 'all' ? layouts.filter(hasOutline) : [layouts[which]].filter((l) => l && hasOutline(l));
     if (!drawn.length) return;
-    setLayMap({ parcel, layouts: drawn, label: which === 'all' ? `${drawn.length} sanctioned layout${drawn.length > 1 ? 's' : ''}` : drawn[0].name });
+    setLayMap({ parcel, layouts: drawn, ui, label: which === 'all' ? `${drawn.length} sanctioned layout${drawn.length > 1 ? 's' : ''}` : drawn[0].name });
   };
-  const layBack = () => { setReopen((r) => ({ card: 'layout', n: r.n + 1 })); setLayMap(null); };
+  // Back: the layouts popup again, with the same layout open at the same scroll (the list itself comes from the cache)
+  const layBack = () => { const ui = layMap?.ui; setReopen((r) => ({ card: 'layout', n: r.n + 1, ui })); setLayMap(null); };
   // ✕ (design): the outlines go and Land Insights closes, the plot stays selected (its plot card shows);
   // without onCloseKeepPlot, Land Insights comes back instead
   const layClear = () => {
@@ -204,6 +210,22 @@ export function LandInsightsSheet({ visible, onClose, onCloseKeepPlot, onHeight,
     </View>
   );
 
+  // design: the layouts' pill under the search bar — ● name, Back, ✕
+  const layPill = layMapOn && (
+    <View pointerEvents="box-none" style={[s.layPillWrap, { top: insets.top + 70 }]}>
+      <View style={s.layPill}>
+        <View style={s.layPillDot} />
+        <Text style={s.layPillText} numberOfLines={1}>{layMap!.label}</Text>
+        <Pressable onPress={layBack} accessibilityRole="button" hitSlop={6} style={({ pressed }) => [s.layPillBack, pressed && { opacity: 0.8 }]}>
+          <Text style={s.layPillBackText}>Back</Text>
+        </Pressable>
+        <Pressable onPress={layClear} accessibilityRole="button" accessibilityLabel="Clear" hitSlop={10} style={s.layPillClear}>
+          <X size={11} color="#4a5260" strokeWidth={2.6} />
+        </Pressable>
+      </View>
+    </View>
+  );
+
   return (
     <>
     <Sheet visible={visible && !layMapOn} onClose={onClose} swipe={!popupOpen} bottom={showNaming ? kbH : 0} maxHeight="70%"
@@ -238,7 +260,7 @@ export function LandInsightsSheet({ visible, onClose, onCloseKeepPlot, onHeight,
           <LoginGate text="Please login to view land insights" items={['Owner Info', 'Ready Reckoner Rate', 'Affected Layer']}
             onLogin={() => { onClose(); events.openLogin.emit(); }} />
         ) : parcel ? <ParcelView key={`pv-${reopen.n}`} parcel={parcel} onToast={(msg) => toast.show(msg)} governsOpen={visible && governsOpen} onGovernsOpen={onGovernsOpen}
-            initialOpen={reopen.card} onShowLayouts={showLayouts} /> : <ToolsView active={visible} area={area} onPickPlot={onPickPlot} onDrawArea={onDrawArea} onClearArea={onClearArea} />}
+            initialOpen={reopen.card} initialLayoutsUi={reopen.ui} onShowLayouts={showLayouts} /> : <ToolsView active={visible} area={area} onPickPlot={onPickPlot} onDrawArea={onDrawArea} onClearArea={onClearArea} />}
         </PopupProvider>
       </ScrollView>
       {plotView && <GenerateReport parcel={parcel!} bottomInset={insets.bottom} />}
@@ -252,21 +274,7 @@ export function LandInsightsSheet({ visible, onClose, onCloseKeepPlot, onHeight,
       style={[s.popLayer, { bottom: showNaming ? kbH : 0 }]}>
       {visible && !layMapOn && <PopupOutlet store={popups} top={popupTop} fullHeight={slotH} />}
     </View>
-    {/* design: the layouts' pill under the search bar — ● name, Back, ✕ */}
-    {layMapOn && (
-      <View pointerEvents="box-none" style={[s.layPillWrap, { top: insets.top + 70 }]}>
-        <View style={s.layPill}>
-          <View style={s.layPillDot} />
-          <Text style={s.layPillText} numberOfLines={1}>{layMap!.label}</Text>
-          <Pressable onPress={layBack} accessibilityRole="button" hitSlop={6} style={({ pressed }) => [s.layPillBack, pressed && { opacity: 0.8 }]}>
-            <Text style={s.layPillBackText}>Back</Text>
-          </Pressable>
-          <Pressable onPress={layClear} accessibilityRole="button" accessibilityLabel="Clear" hitSlop={10} style={s.layPillClear}>
-            <X size={11} color="#4a5260" strokeWidth={2.6} />
-          </Pressable>
-        </View>
-      </View>
-    )}
+    {layPill}
     </>
   );
 }
@@ -413,14 +421,13 @@ function InsightBlocks({ info, geometry, zone = true, mhAuthority }: {
   info: ParcelInfo | null; geometry: Geometry | null; zone?: boolean; mhAuthority?: Parcel['authority'];
 }) {
   const upgrade = () => events.openPayment.emit();
-  const upgradeBasic = () => events.openPayment.emit('basic');
   return (
     <View style={{ gap: 8 }}>
       {zone && <AuthorityCard info={info} geometry={geometry} mhAuthority={mhAuthority} onUpgrade={upgrade} />}
       {zone && <ZoneCard geometry={geometry} onUpgrade={upgrade} />}
       {/* Old (Play Store) look inside the accordions; the Insights page keeps the new panels */}
-      <Accordion title="Owner Info" icon="👤"><ClassicOwners info={info} onUpgrade={upgradeBasic} /></Accordion>
-      <Accordion title="Ready Reckoner Rate" icon="📊"><ClassicRates info={info} onUpgrade={upgradeBasic} /></Accordion>
+      <Accordion title="Owner Info" icon="👤"><ClassicOwners info={info} onUpgrade={upgrade} /></Accordion>
+      <Accordion title="Ready Reckoner Rate" icon="📊"><ClassicRates info={info} onUpgrade={upgrade} /></Accordion>
       <Accordion title="Affected Layer" icon="🗂️"><ClassicRisks geometry={geometry} onUpgrade={upgrade} /></Accordion>
     </View>
   );
@@ -467,14 +474,17 @@ function NameBar({ parcel, onCancel, onSaved }: { parcel: Parcel; onCancel: () =
 /** Share buttons (userflow): WhatsApp · Google Maps · Copy link, all with the plot's Google Maps link */
 function ShareBar({ parcel, onDone, onToast }: { parcel: Parcel; onDone: () => void; onToast: (msg: string) => void }) {
   const link = googleMapsLink(parcel.coordinates.lat, parcel.coordinates.lng);
-  const go = (url: string) => { Linking.openURL(url).catch(() => onToast("Couldn't open the app")); onDone(); };
+  // Analytics, as the web app: plot_share { method } (whatsapp, google_maps, copy; copy only when it worked)
+  const { getZoom } = useMapState();
+  const trackShare = (method: string) => analytics.trackPlot('plot_share', parcel, { method }, getZoom());
+  const go = (url: string, method: string) => { trackShare(method); Linking.openURL(url).catch(() => onToast("Couldn't open the app")); onDone(); };
   const copy = async () => {
-    try { await Clipboard.setStringAsync(link); onToast('Link copied'); } catch { /* clipboard unavailable: no toast */ }
+    try { await Clipboard.setStringAsync(link); trackShare('copy'); onToast('Link copied'); } catch { /* clipboard unavailable: no toast */ }
     onDone();
   };
   const btns: [string, () => void][] = [
-    ['WhatsApp', () => go(`https://wa.me/?text=${encodeURIComponent(link)}`)],
-    ['Google Maps', () => go(link)],
+    ['WhatsApp', () => go(`https://wa.me/?text=${encodeURIComponent(link)}`, 'whatsapp')],
+    ['Google Maps', () => go(link, 'google_maps')],
     ['Copy link', copy],
   ];
   return (
@@ -553,26 +563,33 @@ function GenerateReport({ parcel, bottomInset }: { parcel: Parcel; bottomInset: 
 }
 
 type CardKey = 'risk' | 'plus' | 'build' | 'rate' | 'layout' | 'owner';
+/** The layouts list as the user left it for the map: the open layout and how far it was scrolled */
+type LayoutsUi = { idx: number | null; y: number };
 type RowIconProps = { size?: number; color?: string; strokeWidth?: number };
 
 /** "18.512345°N, 73.678912°E" */
 const coordText = (lat: number, lng: number) =>
   `${Math.abs(lat).toFixed(6)}°${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lng).toFixed(6)}°${lng >= 0 ? 'E' : 'W'}`;
 
-function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen = null, onShowLayouts }: {
+function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen = null, initialLayoutsUi, onShowLayouts }: {
   parcel: Parcel; onToast: (msg: string) => void; governsOpen?: boolean; onGovernsOpen?: (open: boolean) => void;
   /** The section open from the start (the layouts again, after Back from the map) */
   initialOpen?: CardKey | null;
-  /** "View on map" (a layout's index) / "Show all layouts on map" */
-  onShowLayouts?: (layouts: SanctionedLayout[], which: number | 'all') => void;
+  /** The layouts list as it was left for the map (Back): that layout open, scrolled where it was */
+  initialLayoutsUi?: LayoutsUi;
+  /** "View on map" (a layout's index) / "Show all layouts on map", with the list as it is left */
+  onShowLayouts?: (layouts: SanctionedLayout[], which: number | 'all', ui: LayoutsUi) => void;
 }) {
   const c = parcel.coordinates;
   const geometry = useMemo(() => pointGeometry(c.lng, c.lat), [c.lng, c.lat]);
   const info = useMemo(() => parcelInfo(parcel), [parcel]);
   const areaM2 = usePlotArea(parcel);
   const upgrade = () => events.openPayment.emit();
-  // Owners and rates are Basic features: their Upgrade selects Basic (design)
-  const upgradeBasic = () => events.openPayment.emit('basic');
+  // Analytics, as the web app (DesktopLandInsights trackInsight / lockedUpgrade, user's choice 2026-12-23):
+  // the plot, at the map's zoom; a locked row or a section's Upgrade sends locked_tap with the feature
+  const { getZoom } = useMapState();
+  const trackInsight = (type: string, extra: object = {}) => analytics.trackPlot(type, parcel, extra, getZoom());
+  const locked = (feature: string, then: () => void) => () => { trackInsight('locked_tap', { feature }); then(); };
   // The section shown in the popup (design2 secPop); one at a time
   const [open, setOpen] = useState<CardKey | null>(initialOpen);
   const [years] = useState(() => financialYears());
@@ -588,25 +605,32 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
   const ownersByPlan = isPlanActive(user);
   // Only the number here (land/owners/count, not a plan use); the owners list loads when the card is opened
   const ownerCount = useCachedRequest<{ owner_count: number }>(ownersByPlan ? ownerCountKey(info) : null, () => fetchOwnerCount(info!));
-  const rates = useCachedRequest<any>(ratesKey(info, year), () => fetchRates(info!, year));
+  // Rates are a Basic feature too (Basic and Pro, design lockOf.rate): without an active paid plan the row is locked
+  // from the start with a lock, and the rates aren't asked for (user's choice, 2026-12-23)
+  const ratesByPlan = isPlanActive(user);
+  const rates = useCachedRequest<any>(ratesByPlan ? ratesKey(info, year) : null, () => fetchRates(info!, year));
   // Sanctioned layouts within 1 km (backend layouts/nearby)
   const layouts = useCachedRequest(layoutsKey(geometry), () => fetchLayouts(geometry));
   const layoutsLocked = !!layouts.error && isLockError(layouts.error);
   const layCount = layouts.data?.layouts?.length ?? 0;
-  const layKm = (layouts.data?.radius_m ?? 1000) / 1000;
+  // design "within 1 km": the server's radius, 500 → "500 m", 1000 → "1 km"
+  const layRadius = layouts.data?.radius_m ?? 1000;
+  const layWithin = layRadius < 1000 ? `${Math.round(layRadius)} m` : `${Number((layRadius / 1000).toFixed(1))} km`;
   const layList = layouts.data?.layouts ?? [];
   // The endpoint isn't on the server yet (404): the row reads "Layouts" and the popup "Coming soon"; as soon as it is
   // deployed the count and the list show by themselves. Any other failure (no internet, server error): "Not available"
   // and the popup offers Try again.
   const laySoon = !!layouts.error && !layoutsLocked && isNotDeployed(layouts.error);
   const layFailed = !!layouts.error && !layoutsLocked && !laySoon;
-  // What can I build here? (backend build/permitted): "Coming soon" until the endpoint is deployed, then its answer
-  const build = useCachedRequest<BuildReply>(buildKey(geometry), () => fetchBuild(geometry));
-  const buildLocked = !!build.error && isLockError(build.error);
-  const buildSoon = !!build.error && !buildLocked && isNotDeployed(build.error);
-  const buildValue = buildLocked ? 'PRO' : buildSoon ? 'Coming soon' : build.error ? 'Not available'
-    : build.data ? (build.data.summary ?? (build.data.items.length || build.data.notes.length ? 'View' : 'No data')) : '';
-  const toMap = (which: number | 'all') => { setOpen(null); onShowLayouts?.(layList, which); };
+  // The layouts list as the user leaves it (open row, scroll): handed to the map so Back restores it. `layRestore`
+  // is used once, for the popup reopened by Back; closing the popup forgets it (the next opening starts fresh).
+  const layUi = useRef<LayoutsUi>({ idx: initialLayoutsUi?.idx ?? null, y: initialLayoutsUi?.y ?? 0 });
+  const [layRestore, setLayRestore] = useState<LayoutsUi | null>(initialLayoutsUi ?? null);
+  const toMap = (which: number | 'all') => {
+    const ui = { idx: which === 'all' ? layUi.current.idx : which, y: layUi.current.y };
+    setOpen(null); onShowLayouts?.(layList, which, ui);
+  };
+  const closeLayouts = () => { setOpen(null); setLayRestore(null); layUi.current = { idx: null, y: 0 }; };
 
   // Restrictions
   const riskLocked = !!risks.error && isLockError(risks.error);
@@ -634,7 +658,8 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
   // Rate: the picked rate × plot area
   const rate = rateData ? pickRate(rateData, picked) : null;
   const total = estimate(rate, areaM2);
-  const rateLocked = !!rates.error && isLockError(rates.error);
+  // Also locked if the server answers "plan required" (e.g. a plan that ended since the profile was loaded)
+  const rateLocked = !ratesByPlan || (!!rates.error && isLockError(rates.error));
   // Owners: locked without a paid plan; with one, still locked if the owners list answers "plan required"
   // for this plot (the server has the last word, e.g. a plan that ended since the profile was loaded)
   const [ownersLockedFor, setOwnersLockedFor] = useState<string | null>(null);
@@ -647,13 +672,14 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
   useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current); }, []);
   const copyCoords = async () => {
     try { await Clipboard.setStringAsync(coordText(c.lat, c.lng)); } catch { return; }
+    trackInsight('coords_copy');
     onToast('Coordinates copied');
     setCopied(true);
     if (copiedTimer.current) clearTimeout(copiedTimer.current);
     copiedTimer.current = setTimeout(() => setCopied(false), 1500);
   };
 
-  const rateValue = rateLocked ? 'BASIC' : rates.error ? 'Not available' : shortYear(year);
+  const rateValue = rateLocked ? '' : rates.error ? 'Not available' : shortYear(year);
   const ownerValue = ownersLocked ? '' : ownerCount.data ? (owners ? `${owners} owner${owners > 1 ? 's' : ''}` : 'No records')
     : ownerCount.error ? 'Tap to view' : '';
 
@@ -661,7 +687,9 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
   return (
     <View style={{ gap: 12 }}>
       {/* Opens its own sheet (design), so it is not one of the popup sections */}
-      <GovernsCard parcel={parcel} banner open={governsOpen} onOpenChange={onGovernsOpen} />
+      <GovernsCard parcel={parcel} banner open={governsOpen} onOpenChange={onGovernsOpen} onOpened={() => trackInsight('governs_view')} />
+      {/* "Electric line zone" under the tapped point (web DesktopLandInsights) */}
+      <HtZoneNote key={`${parcel.coordinates?.lat},${parcel.coordinates?.lng}`} zones={parcel.htZones} />
 
       {/* Authority and Zone cards: not in the design's plot view (user's choice, 2026-12-12); kept here to turn back on.
           The KML / drawn-shape views still show them (InsightBlocks).
@@ -671,102 +699,90 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
 
       {/* design order: owners, rates, restrictions, advantages, build, layouts */}
       <InsightRow icon={OwnerIcon} title="Who owns it?" value={ownerValue} c="#5b21b6" bg="#f3effc" locked={ownersLocked}
-        loading={!ownersLocked && ownerCount.loading} onPress={ownersLocked ? upgradeBasic : () => setOpen('owner')} />
+        loading={!ownersLocked && ownerCount.loading} onPress={ownersLocked ? locked('owners', upgrade) : () => { trackInsight('owner_view'); setOpen('owner'); }} />
       <InsightRow icon={IndianRupee} title="Ready Reckoner rates" value={rateValue} c={D_BLUE} bg="#eef3fb"
-        onPress={rateLocked ? upgradeBasic : () => setOpen('rate')} />
+        locked={rateLocked}
+        onPress={rateLocked ? locked('rates', upgrade) : () => { trackInsight('rates_view'); setOpen('rate'); }} />
       <RestrictionBar loading={risks.loading} locked={riskLocked} failed={!!risks.error && !riskLocked}
-        matched={matched} checked={checked} hasData={!!risks.data} onOpen={() => setOpen('risk')} onUpgrade={upgrade} />
+        matched={matched} checked={checked} hasData={!!risks.data} onOpen={() => { trackInsight('restrictions_view'); setOpen('risk'); }} onUpgrade={locked('restrictions', upgrade)} />
       {/* design "Any advantages?": the layers tagged advantage / both from the same check as the restrictions */}
       <AdvantageBar loading={risks.loading} locked={riskLocked} failed={!!risks.error && !riskLocked}
-        found={plusHits.length} hasData={!!risks.data} onOpen={() => setOpen('plus')} onUpgrade={upgrade} />
-      <InsightRow icon={House} title="What can I build here?" value={buildValue} c="#92400e" bg="#fff6e6"
-        locked={buildLocked} loading={build.loading} onPress={buildLocked ? upgrade : () => setOpen('build')} />
+        found={plusHits.length} hasData={!!risks.data} onOpen={() => { trackInsight('advantages_view'); setOpen('plus'); }} onUpgrade={locked('advantages', upgrade)} />
+      {/* What can I build here?: "Coming soon" only (design) */}
+      <InsightRow icon={House} title="What can I build here?" value="Coming soon" c="#92400e" bg="#fff6e6" onPress={() => setOpen('build')} />
       {/* design: "3 layouts" (PRO when locked: opens the plans) */}
       <InsightRow icon={LayoutGrid} title="Nearby sanctioned layouts" c="#15803d" bg="#f0faf3"
         value={layoutsLocked ? 'PRO' : laySoon ? 'Layouts' : layFailed ? 'Not available' : layouts.data ? (layCount ? `${layCount} layout${layCount > 1 ? 's' : ''}` : 'No layouts') : ''}
-        loading={layouts.loading} onPress={layoutsLocked ? upgrade : () => setOpen('layout')} />
+        loading={layouts.loading} onPress={layoutsLocked ? locked('layouts', upgrade) : () => { trackInsight('layouts_view'); setOpen('layout'); }} />
 
-      <SectionSheet title="Any restrictions?" visible={open === 'risk'} onClose={() => setOpen(null)}>
-        {/* userflow: "2 found  of 24 layers checked", then a divider over the list */}
-        {risks.loading && <View style={s.popSkel}><HeadSkel a={[72, 0.3]} b={[128, 0]} /></View>}
-        {!risks.loading && !!risks.data && (
-          <View style={s.popHead}>
-            <Text style={[s.popHeadValue, { color: matched ? '#c01010' : '#1b7a3a' }]}>{matched ? `${matched} found` : 'All clear'}</Text>
-            {checked != null && <Text style={s.popHeadSub}>of {checked} layers checked</Text>}
-          </View>
-        )}
-        <View style={(risks.loading || !!risks.data) && s.popBody}>
-          <RisksList data={riskData} loading={risks.loading} error={risks.error} onUpgrade={upgrade} />
-        </View>
+      {/* design secPop "risk": ⚠ icon tile, "Any restrictions?" over "2 found  of 24 layers checked" */}
+      <SectionSheet swipe={false} title="Any restrictions?" visible={open === 'risk'} onClose={() => setOpen(null)}
+        icon={<SecIcon d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />}
+        value={risks.loading ? <SecValueSkel /> : risks.data ? (
+          <>
+            <Text style={[s.secValue, matched ? { color: '#b01010' } : null]}>{matched ? `${matched} found` : 'All clear'}</Text>
+            {checked != null && <Text style={s.secValueSub}>of {checked} layers checked</Text>}
+          </>
+        ) : undefined}>
+        <RisksList data={riskData} loading={risks.loading} error={risks.error} onUpgrade={locked('restrictions', upgrade)} />
       </SectionSheet>
-      <SectionSheet title="Any advantages?" visible={open === 'plus'} onClose={() => setOpen(null)}>
-        {/* design: "2 advantages  that may add value", then a divider over the list */}
-        {risks.loading && <View style={s.popSkel}><HeadSkel a={[72, 0.1]} b={[128, 0.2]} /></View>}
-        {!risks.loading && !!risks.data && plusHits.length > 0 && (
-          <View style={s.popHead}>
-            <Text style={[s.popHeadValue, { color: '#0f766e' }]}>{plusHits.length} advantage{plusHits.length > 1 ? 's' : ''}</Text>
-            <Text style={s.popHeadSub}>that may add value</Text>
-          </View>
-        )}
-        <View style={(risks.loading || (!!risks.data && plusHits.length > 0)) && s.popBody}>
-          <AdvantagesList results={plusHits} loading={risks.loading} error={risks.error} onUpgrade={upgrade} />
-        </View>
+      {/* design secPop "plus": ↗ icon tile, "Any advantages?" over "2 advantages  that may add value" */}
+      <SectionSheet swipe={false} title="Any advantages?" visible={open === 'plus'} onClose={() => setOpen(null)}
+        icon={<SecIcon d="m3 17 6-6 4 4 8-8M15 7h6v6" />}
+        value={risks.loading ? <SecValueSkel /> : risks.data ? (plusHits.length ? (
+          <>
+            <Text style={s.secValue}>{plusHits.length} advantage{plusHits.length > 1 ? 's' : ''}</Text>
+            <Text style={s.secValueSub}>that may add value</Text>
+          </>
+        ) : 'No advantages') : undefined}>
+        <AdvantagesList results={plusHits} loading={risks.loading} error={risks.error} onUpgrade={locked('advantages', upgrade)} />
       </SectionSheet>
-      <SectionSheet title="Nearby sanctioned layouts" visible={open === 'layout'} onClose={() => setOpen(null)}>
-        {/* design: "3 layouts  within 1 km", then a divider over the list */}
-        {layouts.loading && <View style={s.popSkel}><HeadSkel a={[80, 0.3]} b={[68, 0]} /></View>}
-        {!layouts.loading && !layouts.error && !!layouts.data && (
-          <View style={s.popHead}>
-            <Text style={s.popHeadValue}>{layCount ? `${layCount} layout${layCount > 1 ? 's' : ''}` : 'No layouts'}</Text>
-            <Text style={s.popHeadSub}>within {layKm} km</Text>
-          </View>
-        )}
-        {laySoon ? <View style={s.popHead}><Text style={s.popHeadValue}>Coming soon</Text></View> : (
-        <View style={(layouts.loading || (!layouts.error && !!layouts.data)) && s.popBody}>
-          <LayoutsList data={layouts.data} loading={layouts.loading} error={layouts.error} onUpgrade={upgrade}
+      {/* design secPop "layout": icon tile, "Nearby sanctioned layouts" over "3 layouts  within 1 km", the list on a light grey body */}
+      <SectionSheet title="Nearby sanctioned layouts" visible={open === 'layout'} onClose={closeLayouts}
+        initialScrollY={layRestore?.y} onScrollY={(y) => { layUi.current.y = y; }}
+        icon={<Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={D_BLUE} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M3 3h18v18H3zM3 10h18M12 10v11" />
+        </Svg>}
+        value={layouts.loading ? <SkLine h={26}><Skel w={84} h={15} r={8} /><Skel w={96} h={9} r={5} d={0.2} /></SkLine>
+          : laySoon ? 'Coming soon'
+          : !layouts.error && layouts.data ? (
+            <>
+              <Text style={s.secValue}>{layCount ? `${layCount} layout${layCount > 1 ? 's' : ''}` : 'No layouts'}</Text>
+              <Text style={s.secValueSub}>within {layWithin}</Text>
+            </>
+          ) : undefined}>
+        {!laySoon && (
+          <LayoutsList data={layouts.data} loading={layouts.loading} error={layouts.error} onUpgrade={locked('layouts', upgrade)}
+            onOpenDocs={(docs) => trackInsight('layout_pdf_open', { docs: docs.length })}
+            initialOpenIdx={layRestore?.idx} onOpenChange={(i) => { layUi.current.idx = i; }}
             onMap={(i) => toMap(i)} onShowAll={() => toMap('all')} onRetry={layouts.retry} />
-        </View>
         )}
       </SectionSheet>
-      <SectionSheet title="What can I build here?" visible={open === 'build'} onClose={() => setOpen(null)}>
-        {/* Until the endpoint is deployed: "Coming soon" as before; then the server's answer */}
-        {buildSoon ? (
-          <>
-            <View style={s.popHead}><Text style={s.popHeadValue}>Coming soon</Text></View>
-            <View style={s.popBody}><Text style={s.popNote}>Permitted use & FSI for this plot will show here.</Text></View>
-          </>
-        ) : (
-          <>
-            {build.loading && <View style={s.popSkel}><HeadSkel a={[96, 0.3]} /></View>}
-            {!build.loading && !!build.data?.summary && (
-              <View style={s.popHead}><Text style={s.popHeadValue}>{build.data.summary}</Text></View>
-            )}
-            <View style={(build.loading || (!build.error && !!build.data?.summary)) && s.popBody}>
-              <BuildPanel data={build.data} loading={build.loading} error={build.error} onUpgrade={upgrade} onRetry={build.retry} />
-            </View>
-          </>
-        )}
+      {/* design secPop "build": house icon tile, "What can I build here?" over "Coming soon", one white note card */}
+      <SectionSheet swipe={false} title="What can I build here?" visible={open === 'build'} onClose={() => setOpen(null)} value="Coming soon"
+        icon={<Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={D_BLUE} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+          <Path d="M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6" />
+        </Svg>}>
+        <Text style={s.buildNote}>Permitted use & FSI for this plot will show here.</Text>
       </SectionSheet>
-      <SectionSheet title="Ready Reckoner rates" visible={open === 'rate'} onClose={() => setOpen(null)} scroll={false} fill>
-        {/* userflow: "₹98.7 L  ₹2,350/m² · Open land · RR 2026-27", or "No rates  for RR 2026-27" */}
-        {rates.loading && !refreshing && <View style={s.popSkel}><HeadSkel a={[72, 0.1]} b={[168, 0.2]} /></View>}
-        {(refreshing || (!rates.loading && !rates.error && !!rates.data)) && (
-          <View style={s.popHead}>
+      {/* design secPop "rate": ₹ icon tile, "Ready Reckoner rates" over "₹98.7 L  ₹2,350/m² · Open land · RR 26-27"
+          (or "No rates  for RR 26-27"); the year chips and tabs stay fixed, only the rates scroll */}
+      <SectionSheet title="Ready Reckoner rates" visible={open === 'rate'} onClose={() => setOpen(null)} scroll={false} fill
+        icon={<SecIcon d="M6 4h12M6 9h12M6 14l8 7M6 14h3a5 5 0 0 0 0-10" />}
+        value={rates.loading && !refreshing ? <SecValueSkel /> : (refreshing || (!rates.error && !!rates.data)) ? (
+          <>
             {/* While another year loads: the last one's line, dimmed, with a small spinner at its end */}
-            <View style={[s.popHeadMain, refreshing && s.dim]}>
-              <Text style={s.popHeadValue}>{rate ? (total != null ? `₹${fmtLakh(total)}` : rateText(rate)) : 'No rates'}</Text>
-              <Text style={s.popHeadSub}>
-                {rate ? `${total != null ? `${rateText(rate)} · ` : ''}${rate.label} · RR ${shortYear(rateYear)}` : `for RR ${shortYear(rateYear)}`}
-              </Text>
-            </View>
+            <Text style={[s.secValue, refreshing && s.dim]}>{rate ? (total != null ? `₹${fmtLakh(total)}` : rateText(rate)) : 'No rates'}</Text>
+            <Text style={[s.secValueSub, refreshing && s.dim]}>
+              {rate ? `${total != null ? `${rateText(rate)} · ` : ''}${rate.label} · RR ${shortYear(rateYear)}` : `for RR ${shortYear(rateYear)}`}
+            </Text>
             {refreshing && <ActivityIndicator size="small" color={D_BLUE} style={s.popHeadSpin} />}
-          </View>
-        )}
-        {/* The ₹ line, year chips and Urban / Rural tabs stay fixed; only the rates under them scroll */}
-        <View style={[{ flexShrink: 1 }, (rates.loading || (!rates.error && !!rates.data)) && s.popBody]}>
+          </>
+        ) : undefined}>
+        <View style={{ flexShrink: 1 }}>
           <RatesPanel years={years} year={year} onYear={changeYear} data={rateData} loading={rates.loading && !refreshing}
             error={refreshing ? undefined : rates.error} refreshing={refreshing}
-            picked={picked} onPick={setPicked} areaM2={areaM2} onUpgrade={upgradeBasic} split defer />
+            picked={picked} onPick={setPicked} areaM2={areaM2} onUpgrade={locked('rates', upgrade)} split defer />
         </View>
       </SectionSheet>
       {/* design3: people icon tile, "Who owns it?" over "4 owners", the table on a light grey body */}
@@ -774,7 +790,7 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
         icon={<Users size={20} color={D_BLUE} strokeWidth={2} />}
         value={ownerCount.data ? (owners ? `${owners} owner${owners > 1 ? 's' : ''}` : 'No records')
           : ownerCount.loading ? <SkLine h={26}><Skel w={96} h={14} r={7} /></SkLine> : undefined}>
-        <OwnersList info={info} onUpgrade={upgradeBasic} onLocked={() => setOwnersLockedFor(oKey)} bare />
+        <OwnersList info={info} onUpgrade={locked('owners', upgrade)} onLocked={() => setOwnersLockedFor(oKey)} bare />
       </SectionSheet>
 
       {/* The plot's point, tap to copy (design) */}
@@ -836,6 +852,19 @@ function AdvantageBar({ loading, locked, failed, found, hasData, onOpen, onUpgra
       {!locked && <ChevronRight size={14} color={st.c} strokeWidth={2.4} />}
     </Pressable>
   );
+}
+
+/** design secPop header icon: one path, 20, blue, stroke 2 (in the 40 tile) */
+function SecIcon({ d }: { d: string }) {
+  return (
+    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none" stroke={D_BLUE} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+      <Path d={d} />
+    </Svg>
+  );
+}
+/** design secPop header value while loading: an 84 × 15 bar and a 96 × 9 bar, 26 tall */
+function SecValueSkel() {
+  return <SkLine h={26}><Skel w={84} h={15} r={8} /><Skel w={96} h={9} r={5} d={0.2} /></SkLine>;
 }
 
 /** design2 Land Insights row: tinted one-line button, icon 16, title 13 Bold, a short value 11 ExtraBold
@@ -1213,6 +1242,14 @@ const s = StyleSheet.create({
   dim: { opacity: 0.45 },
   popHeadValue: { fontSize: 17, fontFamily: fonts.extrabold, color: '#14181f' },
   popHeadSub: { fontSize: 12, fontFamily: fonts.regular, color: '#6b7380' },
+  // design secPop header value: "3 layouts" / "2 found" / "₹98.7 L" 19/26 ExtraBold, then "within 1 km" 12 SemiBold #4a5260
+  secValue: { fontSize: 19, lineHeight: 26, fontFamily: fonts.extrabold, color: '#14181f' },
+  secValueSub: { fontSize: 12, fontFamily: fonts.semibold, color: '#4a5260' },
+  // design secPop "build": the note in a white card, 1 px #e3e8ef, radius 12, padding 14 / 12, 13/19 SemiBold
+  buildNote: {
+    fontSize: 13, lineHeight: 19, fontFamily: fonts.semibold, color: '#14181f', backgroundColor: '#fff',
+    borderWidth: 1, borderColor: '#e3e8ef', borderRadius: 12, paddingVertical: 14, paddingHorizontal: 12, overflow: 'hidden',
+  },
   popBody: { borderTopWidth: 1, borderTopColor: '#f1f3f6', paddingTop: 12 },
   // The summary line's loading bars (design: 23 tall, then the divider 12 below)
   popSkel: { marginBottom: 12 },
