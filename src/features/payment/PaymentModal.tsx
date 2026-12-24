@@ -31,8 +31,8 @@ const trackPay = (type: string, name: string, data: object) => analytics.trackEv
 
 // Plan card wording, as the web app (plotmitrafront DesktopPaymentModal.jsx)
 // Shown on the Free card only, under "Try free · 5 times each": paid features a free account can try, 5 times in
-// total each (the server counts them). Not owner details: owners need a paid plan, no free tries (user's choice, 2026-12-24)
-const FREE_TRIES = ['Historical satellite images', 'Slope and elevation', 'KML and PDF downloads', 'Layout PDFs'];
+// total each (the server counts them): what the backend gives a free account (user's choice, 2026-12-24)
+const FREE_TRIES = ['Owner details', 'Historical satellite images', 'Slope and elevation', 'Restrictions and advantages check', 'Property reports and downloads'];
 const FREE_TRY_COUNT = 5;
 // Each card's headline, and the line over what the picked plan adds
 const HEADLINE: Record<Plan['name'], string> = { Free: 'Explore the map', Basic: 'Check the basics before you visit', Pro: 'Know everything before you buy land' };

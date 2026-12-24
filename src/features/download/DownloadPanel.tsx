@@ -9,7 +9,6 @@ import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
 import { analytics } from '@/lib/analytics';
 import { hasSaveFolder, mimeOf, pickSaveFolder } from '@/lib/planRequest';
-import { isActivePro } from '@/lib/plans';
 import { useAuth } from '@/auth/AuthContext';
 import { useMapState } from '@/map/MapContext';
 import type { FileKind } from '@/features/plot/usePlotDownload';
@@ -59,11 +58,14 @@ const shareFile = (f: Extract<FileJob, { status: 'done' }>) =>
 export function DownloadPanel() {
   const m = useMapState();
   const insets = useSafeAreaInsets();
-  const { isLoggedIn, user } = useAuth();
+  const { isLoggedIn } = useAuth();
   const job = useDownloadJob();
   const toast = useToast();
   const open = m.tool === 'download';
-  const pro = isActivePro(user);
+  // Any logged-in user may ask; the backend decides (user's choice, 2026-12-24): Plot report and Boundary (pdf / kml)
+  // Free 5 tries in total, Basic and Pro no limit; DP map no plan limit; all PDFs 20 a day. A refused file shows
+  // its own "Failed · Upgrade" (locked) as before.
+  const canDownload = isLoggedIn;
   // The plot and files picked before "Download"; once started, the job's own plot and files are shown
   const [plot, setPlot] = useState<DlPlot | null>(null);
   const [files, setFiles] = useState<FileKind[]>([]);
@@ -144,15 +146,16 @@ export function DownloadPanel() {
   }, [open, isLoggedIn, job.status]);
 
   const close = () => m.setTool('none');
-  const upgrade = () => events.openPayment.emit();
+  // Basic removes the Free limit on these files, so the plans open on Basic (user's choice, 2026-12-24)
+  const upgrade = () => events.openPayment.emit('basic');
   const changePlot = () => { resetPanel(); clearMap(); m.setSelectedParcel(null); };
   const toggleFile = (k: FileKind) => {
-    if (!pro) { upgrade(); return; }
+    if (!canDownload) { upgrade(); return; }
     setFiles((f) => (f.includes(k) ? f.filter((x) => x !== k) : [...f, k]));
   };
 
   const startDownload = async () => {
-    if (!pro) { upgrade(); return; }
+    if (!canDownload) { upgrade(); return; }
     if (!plot || !files.length || asking) return;
     // First time (or the folder is gone): Android asks once where to save, before anything starts
     if (!hasSaveFolder()) {
@@ -222,7 +225,7 @@ export function DownloadPanel() {
           ) : (
             <>
               {/* Not on Pro: red banner above the files with its own Upgrade (design) */}
-              {!pro && !active && (
+              {!canDownload && !active && (
                 <View style={s.proBanner}>
                   <LockIcon size={14} color={PRO_RED} />
                   <Text style={s.proBannerText} numberOfLines={2}>Downloads are part of the Pro plan</Text>
@@ -235,11 +238,11 @@ export function DownloadPanel() {
                 {cards.map((f) => {
                   const fj = active?.files[f.kind];
                   const on = active ? true : files.includes(f.kind);
-                  const lit = on && (pro || !!active);
+                  const lit = on && (canDownload || !!active);
                   const doneFile = fj?.status === 'done' ? fj : null;
                   return (
                     <Pressable key={f.kind} onPress={() => (active ? doneFile && openFile(doneFile) : toggleFile(f.kind))}
-                      style={[s.card, lit && s.cardOn, !pro && !active && { opacity: 0.55 }]}
+                      style={[s.card, lit && s.cardOn, !canDownload && !active && { opacity: 0.55 }]}
                       accessibilityRole={active ? 'button' : 'checkbox'} accessibilityState={{ checked: on }}>
                       <View style={[s.check, lit && s.checkOn]}>{lit && <Check size={12} color="#fff" strokeWidth={3.4} />}</View>
                       <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
@@ -271,15 +274,15 @@ export function DownloadPanel() {
               </View>
 
               {!active && (() => {
-                const live = pro && files.length > 0 && !asking;
+                const live = canDownload && files.length > 0 && !asking;
                 const fg = live ? '#fff' : MUTED;
-                const label = !pro ? 'Upgrade to download'
+                const label = !canDownload ? 'Upgrade to download'
                   : asking ? 'Choose a folder…'
                   : files.length ? `Download ${files.length} file${files.length > 1 ? 's' : ''}` : 'Pick at least one file';
                 return (
-                  <Pressable onPress={startDownload} disabled={pro && !live}
+                  <Pressable onPress={startDownload} disabled={canDownload && !live}
                     style={({ pressed }) => [s.dlBtn, { backgroundColor: live ? BLUE : '#eef0f3' }, pressed && { opacity: 0.9 }]}>
-                    {pro ? <FileDownIcon color={fg} /> : <LockIcon size={15} color={fg} />}
+                    {canDownload ? <FileDownIcon color={fg} /> : <LockIcon size={15} color={fg} />}
                     <Text style={[s.dlText, { color: fg }]}>{label}</Text>
                   </Pressable>
                 );

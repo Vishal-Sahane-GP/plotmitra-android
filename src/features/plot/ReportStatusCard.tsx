@@ -6,6 +6,7 @@ import Svg, { Path, Rect } from 'react-native-svg';
 import { X } from 'lucide-react-native';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
+import { isLockError } from '@/lib/planRequest';
 import { usePresence } from '@/components/ui';
 import { FAB_RISE } from '@/features/map/NavBar';
 import { reportJob, useReportJob, type ReportState } from './reportJob';
@@ -172,7 +173,10 @@ function Done({ job }: { job: Extract<ReportState, { status: 'done' }> }) {
 }
 
 function Failed({ job }: { job: Extract<ReportState, { status: 'error' }> }) {
-  const locked = job.code !== 'DOWNLOAD_FAILED';
+  // Only a plan answer is a lock; any other failure (no internet, server busy, today's PDF limit) offers Retry
+  const locked = isLockError(job.code);
+  // Free trial used up: Basic removes the limit on reports, so the plans open on Basic (user's choice, 2026-12-24)
+  const trialEnded = job.code === 'FREE_TRIAL_EXPIRED';
   return (
     <>
       <View style={s.row}>
@@ -190,7 +194,8 @@ function Failed({ job }: { job: Extract<ReportState, { status: 'error' }> }) {
       </View>
       <View style={s.actions}>
         {locked
-          ? <TextButton label="Upgrade to Pro" strong red onPress={() => { reportJob.dismiss(); events.openPayment.emit(); }} />
+          ? <TextButton label={trialEnded ? 'Upgrade to Basic' : 'Upgrade to Pro'} strong red
+            onPress={() => { reportJob.dismiss(); events.openPayment.emit(trialEnded ? 'basic' : undefined); }} />
           : <TextButton label="Retry" strong red onPress={reportJob.retry} />}
       </View>
     </>

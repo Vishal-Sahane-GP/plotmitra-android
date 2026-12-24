@@ -23,12 +23,18 @@ export type Plan = {
   features: string[];
 };
 
-// PlotMitra Prototype v2 (design1): what each plan adds over the one below it
-export const FREE_FEATURES = ['Map and satellite view', 'Layer views (DP, regional plan, contours)', 'Plot boundaries on map'];
-export const BASIC_EXTRA = ['Ready Reckoner rates', 'Owner details', 'Historical satellite images', 'Slope and elevation', 'Distance and area tools', 'DP map included'];
+// What each plan adds over the one below it (PlotMitra Prototype v2, design1), worded after what the backend
+// allows each plan (user's choice, 2026-12-24): Free also has Measure; Basic has no limit on owners, history,
+// elevation, reports and plot / KML files, and 5 restriction checks; Pro has no limit on those checks.
+// "DP map PDF" is not listed for Free (user's choice, 2026-12-24), though the Download panel still gives it.
+export const FREE_FEATURES = ['Map and satellite view', 'Layer views (DP, regional plan, contours)', 'Plot boundaries on map', 'Distance and area tools'];
+export const BASIC_EXTRA = [
+  'Ready Reckoner rates', 'Owner details', 'Historical satellite images', 'Slope and elevation', 'Property reports',
+  'KML and plot PDF downloads', 'Restrictions and advantages check (5 tries)',
+];
 export const PRO_EXTRA = [
-  'What can I build here? (coming soon)', 'Restrictions check and map layers', 'Advantages check (TOD, road frontage)', 'Nearby sanctioned layouts',
-  'Property reports', 'KML and DP PDF downloads', 'NOC trigger layers', 'Infrastructure layers', 'Priority support',
+  'What can I build here? (coming soon)', 'Unlimited restrictions and advantages check (TOD, road frontage)', 'Restriction map layers',
+  'Nearby sanctioned layouts', 'NOC trigger layers', 'Infrastructure layers', 'Land Assistant chat', 'Priority support',
 ];
 export const BASIC_PLAN_FEATURES = [...FREE_FEATURES, ...BASIC_EXTRA];
 const PRO_FEATURES = [...BASIC_PLAN_FEATURES, ...PRO_EXTRA];

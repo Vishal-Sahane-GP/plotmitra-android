@@ -8,7 +8,7 @@ import { Gradient } from '@/components/Gradient';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
 import { getValidAccessToken } from '@/lib/api';
-import { isPro } from '@/lib/plans';
+import { isActivePro } from '@/lib/plans';
 import type { Parcel } from '@/lib/types';
 import { useAuth } from '@/auth/AuthContext';
 import { gatherParcelContext } from './chatContext';
@@ -39,7 +39,8 @@ export function ChatSheet({ visible, onClose, parcel }: { visible: boolean; onCl
 
 function Chat({ parcel, onClose }: { parcel: Parcel | null; onClose: () => void }) {
   const { isLoggedIn, user } = useAuth();
-  const pro = isPro(user);
+  // Pro with an end date still ahead: an expired Pro plan no longer opens the chat (user's choice, 2026-12-24)
+  const pro = isActivePro(user);
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState('');
   const [typing, setTyping] = useState(false);

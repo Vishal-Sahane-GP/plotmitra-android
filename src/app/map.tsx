@@ -9,6 +9,7 @@ import { useToast } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
 import { saveUserLocation } from '@/lib/userLocation';
 import { analytics } from '@/lib/analytics';
+import { isActivePro } from '@/lib/plans';
 import { takeRestoredSheets, updateSession } from '@/lib/session';
 import type { Bookmark } from '@/lib/bookmarks';
 import { PlotMap } from '@/map/PlotMap';
@@ -104,7 +105,8 @@ export default function MapScreen() {
   // Pro users start with the restriction overlays switched on (plotmitrafront dp.jsx, after /auth/me).
   // Not Maharashtra Authorities: it stays off until the user switches it on in Map layers (user's choice, 2026-12-15).
   // Not reported to analytics: the user didn't tap these.
-  const isProUser = user?.plan_name === 'Pro';
+  // Only an active Pro plan: an expired one doesn't switch them on (user's choice, 2026-12-24)
+  const isProUser = isActivePro(user);
   useEffect(() => {
     if (!isProUser) return;
     (['redlineBlueline', 'congestedArea', 'hillStation', 'todZones', 'riverMh', 'waterbody'] as const).forEach((k) => m.setLayer(k, true, false));

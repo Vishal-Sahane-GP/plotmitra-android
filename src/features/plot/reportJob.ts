@@ -47,11 +47,12 @@ const trackReport = (plot: ReportPlot, extra: object) => analytics.trackPlot('re
 const finish = (label: string, fileName: string, cache: File, saved: SavedFile | null) =>
   set({ status: 'done', label, fileName, cache, saved: saved?.file ?? null, savedIn: saved?.folder ?? null });
 
-/** `pro`: the user has an active Pro plan. Reports are a Pro feature (design): without it the
- *  "Reports need the Pro plan" card shows at once, without asking the server. */
-async function start(plot: ReportPlot, pro: boolean) {
+/** `allowed`: the user is logged in. The backend decides the rest (pdf/generate): Free 5 tries in total (shared with
+ *  KML), Basic and Pro no limit; after the 5th its answer shows "Your free trial has ended" (user's choice, 2026-12-24).
+ *  Not allowed: the "Reports need the Pro plan" card at once, without asking the server. */
+async function start(plot: ReportPlot, allowed: boolean) {
   if (state.status === 'running' || state.status === 'needFolder') return;
-  if (!pro) { set({ status: 'error', label: plot.label, code: 'REQUIRES_PLAN', plot }); trackReport(plot, { result: 'failed', code: 'REQUIRES_PLAN' }); return; }
+  if (!allowed) { set({ status: 'error', label: plot.label, code: 'REQUIRES_PLAN', plot }); trackReport(plot, { result: 'failed', code: 'REQUIRES_PLAN' }); return; }
   const ctrl = new AbortController();
   current = ctrl;
   set({ status: 'running', key: plot.key, label: plot.label, slow: false, step: 0 });

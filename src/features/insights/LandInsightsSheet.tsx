@@ -421,13 +421,15 @@ function InsightBlocks({ info, geometry, zone = true, mhAuthority }: {
   info: ParcelInfo | null; geometry: Geometry | null; zone?: boolean; mhAuthority?: Parcel['authority'];
 }) {
   const upgrade = () => events.openPayment.emit();
+  // Owners and rates: Basic removes their limit, so the plans open on Basic (user's choice, 2026-12-24)
+  const upgradeBasic = () => events.openPayment.emit('basic');
   return (
     <View style={{ gap: 8 }}>
       {zone && <AuthorityCard info={info} geometry={geometry} mhAuthority={mhAuthority} onUpgrade={upgrade} />}
       {zone && <ZoneCard geometry={geometry} onUpgrade={upgrade} />}
       {/* Old (Play Store) look inside the accordions; the Insights page keeps the new panels */}
-      <Accordion title="Owner Info" icon="👤"><ClassicOwners info={info} onUpgrade={upgrade} /></Accordion>
-      <Accordion title="Ready Reckoner Rate" icon="📊"><ClassicRates info={info} onUpgrade={upgrade} /></Accordion>
+      <Accordion title="Owner Info" icon="👤"><ClassicOwners info={info} onUpgrade={upgradeBasic} /></Accordion>
+      <Accordion title="Ready Reckoner Rate" icon="📊"><ClassicRates info={info} onUpgrade={upgradeBasic} /></Accordion>
       <Accordion title="Affected Layer" icon="🗂️"><ClassicRisks geometry={geometry} onUpgrade={upgrade} /></Accordion>
     </View>
   );
@@ -539,7 +541,7 @@ function OwnerIcon({ size = 16, color, strokeWidth = 2 }: RowIconProps) {
 /** "Generate report" fixed under the cards: the same report as the plot card's PDF button */
 function GenerateReport({ parcel, bottomInset }: { parcel: Parcel; bottomInset: number }) {
   const job = useReportJob();
-  const { user } = useAuth();
+  const { isLoggedIn } = useAuth();
   const key = parcelKey(parcel);
   const running = job.status === 'running' && job.key === key;
   const busy = job.status === 'running' || job.status === 'needFolder';
@@ -549,7 +551,7 @@ function GenerateReport({ parcel, bottomInset }: { parcel: Parcel; bottomInset: 
     reportJob.start({
       key, label: `Gut ${parcel.gut}${place ? `, ${place}` : ''}`,
       gut: parcel.gut, village: parcel.village, taluka: parcel.taluka, district: parcel.district,
-    }, isActivePro(user));
+    }, isLoggedIn);
   };
   return (
     <View style={[s.genWrap, { paddingBottom: 12 + bottomInset }]}>
@@ -584,7 +586,10 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
   const geometry = useMemo(() => pointGeometry(c.lng, c.lat), [c.lng, c.lat]);
   const info = useMemo(() => parcelInfo(parcel), [parcel]);
   const areaM2 = usePlotArea(parcel);
+  // Pro features (restrictions, advantages, layouts): the plans open on Pro
   const upgrade = () => events.openPayment.emit();
+  // Owners and rates: Basic removes their limit, so the plans open on Basic (user's choice, 2026-12-24)
+  const upgradeBasic = () => events.openPayment.emit('basic');
   // Analytics, as the web app (DesktopLandInsights trackInsight / lockedUpgrade, user's choice 2026-12-23):
   // the plot, at the map's zoom; a locked row or a section's Upgrade sends locked_tap with the feature
   const { getZoom } = useMapState();
@@ -598,13 +603,18 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
   const [picked, setPicked] = useState<string | null>(null);
   const changeYear = (y: string) => { setYear(y); setPicked(null); };
 
-  const risks = useCachedRequest<any>(risksKey(geometry), () => fetchRisks(geometry));
-  // Owners are a Basic feature (Basic and Pro): without an active paid plan the card is locked from the start,
-  // as in the design, and the count isn't even asked for (a `null` key waits)
   const { user } = useAuth();
-  const ownersByPlan = isPlanActive(user);
-  // Only the number here (land/owners/count, not a plan use); the owners list loads when the card is opened
-  const ownerCount = useCachedRequest<{ owner_count: number }>(ownersByPlan ? ownerCountKey(info) : null, () => fetchOwnerCount(info!));
+  // Restrictions and advantages (backend spatial-dp/intersect): Free and Basic have 5 tries in total, Pro no limit.
+  // Pro: checked as soon as the plot opens. Free / Basic: only once the user taps the row, so opening plots
+  // doesn't use up the tries (user's choice, 2026-12-24); a `null` key waits.
+  const rKey = risksKey(geometry);
+  const [riskAskedFor, setRiskAskedFor] = useState<string | null>(null);
+  const riskWanted = isActivePro(user) || riskAskedFor === rKey;
+  const risks = useCachedRequest<any>(riskWanted ? rKey : null, () => fetchRisks(geometry));
+  // Owners (backend land/owners): Free has 5 tries, Basic and Pro no limit. The count (land/owners/count) is not a
+  // plan use, so it is asked for every logged-in user; opening the list uses a try, and after the 5th the
+  // backend's answer locks the card (onLocked below) (user's choice, 2026-12-24)
+  const ownerCount = useCachedRequest<{ owner_count: number }>(ownerCountKey(info), () => fetchOwnerCount(info!));
   // Rates are a Basic feature too (Basic and Pro, design lockOf.rate): without an active paid plan the row is locked
   // from the start with a lock, and the rates aren't asked for (user's choice, 2026-12-23)
   const ratesByPlan = isPlanActive(user);
@@ -660,11 +670,11 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
   const total = estimate(rate, areaM2);
   // Also locked if the server answers "plan required" (e.g. a plan that ended since the profile was loaded)
   const rateLocked = !ratesByPlan || (!!rates.error && isLockError(rates.error));
-  // Owners: locked without a paid plan; with one, still locked if the owners list answers "plan required"
-  // for this plot (the server has the last word, e.g. a plan that ended since the profile was loaded)
+  // Owners: locked once the owners list answers "plan required" / "free trial expired" for this plot
+  // (the server has the last word: Free after its 5 tries, or a plan that ended since the profile was loaded)
   const [ownersLockedFor, setOwnersLockedFor] = useState<string | null>(null);
   const oKey = ownersKey(info);
-  const ownersLocked = !ownersByPlan || (!!oKey && ownersLockedFor === oKey);
+  const ownersLocked = !!oKey && ownersLockedFor === oKey;
 
   // Design: "Coordinates copied", and the copy icon is a green ✓ for 1.5 s
   const [copied, setCopied] = useState(false);
@@ -699,15 +709,18 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
 
       {/* design order: owners, rates, restrictions, advantages, build, layouts */}
       <InsightRow icon={OwnerIcon} title="Who owns it?" value={ownerValue} c="#5b21b6" bg="#f3effc" locked={ownersLocked}
-        loading={!ownersLocked && ownerCount.loading} onPress={ownersLocked ? locked('owners', upgrade) : () => { trackInsight('owner_view'); setOpen('owner'); }} />
+        loading={!ownersLocked && ownerCount.loading} onPress={ownersLocked ? locked('owners', upgradeBasic) : () => { trackInsight('owner_view'); setOpen('owner'); }} />
       <InsightRow icon={IndianRupee} title="Ready Reckoner rates" value={rateValue} c={D_BLUE} bg="#eef3fb"
         locked={rateLocked}
-        onPress={rateLocked ? locked('rates', upgrade) : () => { trackInsight('rates_view'); setOpen('rate'); }} />
-      <RestrictionBar loading={risks.loading} locked={riskLocked} failed={!!risks.error && !riskLocked}
-        matched={matched} checked={checked} hasData={!!risks.data} onOpen={() => { trackInsight('restrictions_view'); setOpen('risk'); }} onUpgrade={locked('restrictions', upgrade)} />
+        onPress={rateLocked ? locked('rates', upgradeBasic) : () => { trackInsight('rates_view'); setOpen('rate'); }} />
+      {/* Free / Basic: "Tap to check …" until tapped; the tap starts the check (one try) and opens its popup */}
+      <RestrictionBar idle={!riskWanted} loading={risks.loading} locked={riskLocked} failed={!!risks.error && !riskLocked}
+        matched={matched} checked={checked} hasData={!!risks.data}
+        onOpen={() => { setRiskAskedFor(rKey); trackInsight('restrictions_view'); setOpen('risk'); }} onUpgrade={locked('restrictions', upgrade)} />
       {/* design "Any advantages?": the layers tagged advantage / both from the same check as the restrictions */}
-      <AdvantageBar loading={risks.loading} locked={riskLocked} failed={!!risks.error && !riskLocked}
-        found={plusHits.length} hasData={!!risks.data} onOpen={() => { trackInsight('advantages_view'); setOpen('plus'); }} onUpgrade={locked('advantages', upgrade)} />
+      <AdvantageBar idle={!riskWanted} loading={risks.loading} locked={riskLocked} failed={!!risks.error && !riskLocked}
+        found={plusHits.length} hasData={!!risks.data}
+        onOpen={() => { setRiskAskedFor(rKey); trackInsight('advantages_view'); setOpen('plus'); }} onUpgrade={locked('advantages', upgrade)} />
       {/* What can I build here?: "Coming soon" only (design) */}
       <InsightRow icon={House} title="What can I build here?" value="Coming soon" c="#92400e" bg="#fff6e6" onPress={() => setOpen('build')} />
       {/* design: "3 layouts" (PRO when locked: opens the plans) */}
@@ -782,7 +795,7 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
         <View style={{ flexShrink: 1 }}>
           <RatesPanel years={years} year={year} onYear={changeYear} data={rateData} loading={rates.loading && !refreshing}
             error={refreshing ? undefined : rates.error} refreshing={refreshing}
-            picked={picked} onPick={setPicked} areaM2={areaM2} onUpgrade={locked('rates', upgrade)} split defer />
+            picked={picked} onPick={setPicked} areaM2={areaM2} onUpgrade={locked('rates', upgradeBasic)} split defer />
         </View>
       </SectionSheet>
       {/* design3: people icon tile, "Who owns it?" over "4 owners", the table on a light grey body */}
@@ -790,7 +803,7 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
         icon={<Users size={20} color={D_BLUE} strokeWidth={2} />}
         value={ownerCount.data ? (owners ? `${owners} owner${owners > 1 ? 's' : ''}` : 'No records')
           : ownerCount.loading ? <SkLine h={26}><Skel w={96} h={14} r={7} /></SkLine> : undefined}>
-        <OwnersList info={info} onUpgrade={locked('owners', upgrade)} onLocked={() => setOwnersLockedFor(oKey)} bare />
+        <OwnersList info={info} onUpgrade={locked('owners', upgradeBasic)} onLocked={() => setOwnersLockedFor(oKey)} bare />
       </SectionSheet>
 
       {/* The plot's point, tap to copy (design) */}
@@ -804,9 +817,12 @@ function ParcelView({ parcel, onToast, governsOpen, onGovernsOpen, initialOpen =
 
 /** "Checking restriction layers…" / "● 2 restrictions found ›" / "No restrictions found" / "Restriction check needs Pro ›"
  *  (locked: opens Choose Your Plan with Pro picked, like the locked card) */
-function RestrictionBar({ loading, locked, failed, matched, checked, hasData, onOpen, onUpgrade }: {
+function RestrictionBar({ idle = false, loading, locked, failed, matched, checked, hasData, onOpen, onUpgrade }: {
+  /** Free / Basic before the tap: not checked yet ("Tap to check restrictions", same grey row as while checking) */
+  idle?: boolean;
   loading: boolean; locked: boolean; failed: boolean; matched: number; checked?: number; hasData: boolean; onOpen: () => void; onUpgrade: () => void;
 }) {
+  if (idle) return <IdleBar Icon={TriangleAlert} text="Tap to check restrictions" onPress={onOpen} />;
   if (failed) return null;
   if (locked) {
     return (
@@ -834,9 +850,12 @@ function RestrictionBar({ loading, locked, failed, matched, checked, hasData, on
 
 /** design "plus" row: "Checking advantages…" / "2 advantages found ›" / "No advantages found" / "Advantages check needs Pro"
  *  (locked: opens the plans, like the restriction row) */
-function AdvantageBar({ loading, locked, failed, found, hasData, onOpen, onUpgrade }: {
+function AdvantageBar({ idle = false, loading, locked, failed, found, hasData, onOpen, onUpgrade }: {
+  /** Free / Basic before the tap: not checked yet ("Tap to check advantages") */
+  idle?: boolean;
   loading: boolean; locked: boolean; failed: boolean; found: number; hasData: boolean; onOpen: () => void; onUpgrade: () => void;
 }) {
+  if (idle) return <IdleBar Icon={TrendingUp} text="Tap to check advantages" onPress={onOpen} />;
   if (failed) return null;
   const done = hasData && !loading;
   const st = locked ? { txt: 'Advantages check needs Pro', c: '#4a5260', bg: '#f5f7fb' }
@@ -850,6 +869,18 @@ function AdvantageBar({ loading, locked, failed, found, hasData, onOpen, onUpgra
       <Text style={[s.barText, { color: st.c }]}>{st.txt}</Text>
       {/* design: › whenever it is not locked */}
       {!locked && <ChevronRight size={14} color={st.c} strokeWidth={2.4} />}
+    </Pressable>
+  );
+}
+
+/** A restriction / advantage row not checked yet: the same grey row (colours, icon, ›) as while checking */
+function IdleBar({ Icon, text, onPress }: { Icon: typeof TriangleAlert; text: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button"
+      style={({ pressed }) => [s.bar, { backgroundColor: '#f5f7fb' }, pressed && { opacity: 0.85 }]}>
+      <Icon size={16} color="#6b7380" strokeWidth={2} />
+      <Text style={[s.barText, { color: '#6b7380' }]}>{text}</Text>
+      <ChevronRight size={14} color="#6b7380" strokeWidth={2.4} />
     </Pressable>
   );
 }

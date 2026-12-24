@@ -13,7 +13,6 @@ import { HtZoneNote } from '@/features/insights/HtZoneNote';
 import { pointGeometry, type Geometry } from '@/features/insights/requests';
 import { Skel } from '@/components/Skeleton';
 import { useAuth } from '@/auth/AuthContext';
-import { isActivePro } from '@/lib/plans';
 import { reportJob, useReportJob } from './reportJob';
 
 /**
@@ -36,7 +35,7 @@ export function PlotPeekCard({ visible, parcel, bottom, onInsights, onGoverns, o
   /** ✕ or a swipe down: the plot is unselected */
   onClose: () => void; onHeight?: (h: number) => void;
 }) {
-  const { user } = useAuth();
+  const { isLoggedIn } = useAuth();
   const m = useMapState();
   const job = useReportJob();
   const { mounted, anim } = usePresence(visible && !!parcel);
@@ -91,7 +90,7 @@ export function PlotPeekCard({ visible, parcel, bottom, onInsights, onGoverns, o
   // Same report as the old "Get report" popup; progress / saved / failed show in ReportStatusCard
   const onPdf = () => {
     if (busy) return;
-    reportJob.start({ key, label, gut: shown.gut, village: shown.village, taluka: shown.taluka, district: shown.district }, isActivePro(user));
+    reportJob.start({ key, label, gut: shown.gut, village: shown.village, taluka: shown.taluka, district: shown.district }, isLoggedIn);
   };
 
   return (
