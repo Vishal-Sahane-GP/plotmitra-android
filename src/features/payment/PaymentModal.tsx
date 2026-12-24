@@ -29,6 +29,30 @@ const cycleOf = (p: Plan | null | undefined) => (p && PLANS.yearly.some((y) => y
 const planData = (p: Plan | null | undefined) => ({ plan: p?.name ?? null, cycle: cycleOf(p), price: p?.priceLabel ?? null });
 const trackPay = (type: string, name: string, data: object) => analytics.trackEvent(type, 'payment', name, data);
 
+// Plan card wording, as the web app (plotmitrafront DesktopPaymentModal.jsx)
+// Shown on the Free card only, under "Try free · 5 times each": paid features a free account can try, 5 times in
+// total each (the server counts them). Not owner details: owners need a paid plan, no free tries (user's choice, 2026-12-24)
+const FREE_TRIES = ['Historical satellite images', 'Slope and elevation', 'KML and PDF downloads', 'Layout PDFs'];
+const FREE_TRY_COUNT = 5;
+// Each card's headline, and the line over what the picked plan adds
+const HEADLINE: Record<Plan['name'], string> = { Free: 'Explore the map', Basic: 'Check the basics before you visit', Pro: 'Know everything before you buy land' };
+const ADDS: Record<Plan['name'], string> = { Free: '', Basic: 'Free features, plus these plot basics:', Pro: 'All Basic features, plus the full plot check:' };
+
+const rupees = (label: string | undefined) => Number(String(label ?? '').replace(/[^\d]/g, '')) || 0;
+/** ₹ with Indian digit grouping: 1598 → "₹1,598" (not relying on Intl, which Hermes may lack) */
+const fmtRupees = (v: number) => {
+  const d = String(Math.round(v));
+  return `₹${d.length <= 3 ? d : `${d.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',')},${d.slice(-3)}`}`;
+};
+/** Yearly plans: { month: "₹666", save: "₹1,598" } against twelve monthly payments; null for the others (web yearlyValue) */
+function yearlyValue(plan: Plan) {
+  const year = rupees(plan.priceLabel);
+  const month = rupees(PLANS.monthly.find((p) => p.name === plan.name)?.priceLabel);
+  if (!year || !month || !PLANS.yearly.some((p) => p.id === plan.id)) return null;
+  const save = month * 12 - year;
+  return { month: fmtRupees(year / 12), save: save > 0 ? fmtRupees(save) : null };
+}
+
 export function PaymentModal({ visible, initialPlan = 'pro', onClose, onPaid }: {
   visible: boolean;
   /** Plan selected on open: 'basic' from a Basic feature's Upgrade (owners, rates, Elevation, Satellite history) */
@@ -312,18 +336,18 @@ function Feature({ text, color }: { text: string; color: string }) {
 
 /**
  * Plan card (design1): radio, name with a "Current plan" / "Recommended" tag, price with "for 365 days + GST";
- * under it one line ("Everything in Basic, plus 9 more"); the picked plan lists what it adds, ticked.
+ * the headline, the price a month and yearly saving; then one line ("All Basic features, plus 9 more"), or for the
+ * picked plan everything it adds, ticked. Wording as the web app (plotmitrafront DesktopPaymentModal.jsx PlanCard).
  */
 function PlanCard({ plan, selected, current, onSelect }: { plan: Plan; selected: boolean; current: boolean; onSelect: (p: Plan) => void }) {
   const isFree = plan.name === 'Free';
   const extra = plan.name === 'Pro' ? PRO_EXTRA : plan.name === 'Basic' ? BASIC_EXTRA : FREE_FEATURES;
-  const base = plan.name === 'Pro' ? 'Everything in Basic' : plan.name === 'Basic' ? 'Everything in Free' : '';
+  const value = yearlyValue(plan);
   const tag = current ? 'Current plan' : plan.recommended && !plan.disabled ? 'Recommended' : '';
   const open = selected || (isFree && current);
-  const plus = selected
-    ? (plan.name === 'Basic' ? 'All layer views, plus no limit on:' : `${base}, plus:`)
-    : isFree ? (current ? '' : `${FREE_FEATURES.length} features`)
-    : plan.name === 'Basic' ? 'All layer views and Basic tools, no limit' : `${base}, plus ${extra.length} more`;
+  const plus = selected ? ADDS[plan.name]
+    : isFree ? (current ? '' : `${FREE_FEATURES.length} features, plus ${FREE_TRIES.length} free tries`)
+    : `${plan.name === 'Pro' ? 'All Basic features' : 'Free features'}, plus ${extra.length} more`;
   return (
     <Pressable onPress={() => !plan.disabled && onSelect(plan)} disabled={plan.disabled}
       accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: !!plan.disabled }}
@@ -343,13 +367,38 @@ function PlanCard({ plan, selected, current, onSelect }: { plan: Plan; selected:
           <Text style={s.note}>{isFree ? 'forever' : `for ${plan.period} + GST`}</Text>
         </View>
       </View>
+      <View style={{ alignItems: 'flex-start' }}>
+        <Text style={s.headline}>{HEADLINE[plan.name]}</Text>
+        {!!value && (
+          <View style={s.valueRow}>
+            {!!value.save && <Text style={s.saveTag}>Save {value.save} a year</Text>}
+            <Text style={s.perMonth}>just {value.month} a month</Text>
+          </View>
+        )}
+      </View>
       {(!!plus || open) && (
         <View style={{ gap: 6 }}>
           {!!plus && <Text style={s.plus}>{plus}</Text>}
           {open && extra.map((f) => <Feature key={f} text={f} color={plan.color} />)}
+          {open && isFree && <FreeTries />}
         </View>
       )}
     </Pressable>
+  );
+}
+
+/** Free card: what a free account can try, under one heading (lighter than the ticks: they are tries, not features) */
+function FreeTries() {
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={s.plus}>Try free · {FREE_TRY_COUNT} times each</Text>
+      {FREE_TRIES.map((t) => (
+        <View key={t} style={s.featRow}>
+          <View style={s.tryDot} />
+          <Text style={s.tryText}>{t}</Text>
+        </View>
+      ))}
+    </View>
   );
 }
 
@@ -406,6 +455,14 @@ const s = StyleSheet.create({
   price: { fontSize: 18, fontFamily: fonts.extrabold },
   note: { fontSize: 12, fontFamily: fonts.regular, color: '#4a5260' },
   plus: { fontSize: 13, lineHeight: 18, fontFamily: fonts.bold, color: '#4a5260' },
+  // Web app's plan card: headline, then "Save ₹598 a year" (green pill) and "just ₹249 a month"
+  headline: { fontSize: 13, lineHeight: 18, fontFamily: fonts.bold, color: '#14181f' },
+  valueRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8 },
+  saveTag: { marginTop: 6, paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999, overflow: 'hidden', fontSize: 12, fontFamily: fonts.extrabold, color: '#15803d', backgroundColor: '#e9f8ee' },
+  perMonth: { marginTop: 6, fontSize: 12, fontFamily: fonts.regular, color: '#4a5260' },
+  // Free card's tries: a 5 grey dot, then the text (13/19)
+  tryDot: { width: 5, height: 5, borderRadius: 3, marginTop: 7, marginLeft: 4, marginRight: 5, backgroundColor: '#9aa1ab' },
+  tryText: { flex: 1, fontSize: 13, lineHeight: 19, fontFamily: fonts.regular, color: '#4a5260' },
   error: { backgroundColor: '#fef2f2', color: '#dc2626', fontSize: 12, padding: 12, borderRadius: 12, overflow: 'hidden', textAlign: 'center', fontFamily: fonts.regular },
   success: { backgroundColor: '#f0fdf4', color: '#16a34a', fontSize: 14, padding: 12, borderRadius: 12, overflow: 'hidden', textAlign: 'center', fontFamily: fonts.semibold },
 });
