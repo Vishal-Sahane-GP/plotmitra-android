@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'rea
 import { ActivityIndicator, Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { booleanPointInPolygon, point as turfPoint, pointOnFeature, polygon as turfPolygon } from '@turf/turf';
 import { useAuth } from '@/auth/AuthContext';
 import { events, type CheckArea, type PlanPick } from '@/lib/events';
 import { useToast } from '@/components/ui';
@@ -186,8 +187,8 @@ export default function MapScreen() {
   // the Satellite card, else the nav bar (design 90 = 32 above the nav bar)
   const toastBottom = peekOpen && peekH ? peekBottom + peekH + 12
     : !reportIdle && !pdf ? navH + 10 + 170
-    : m.tool === 'satellite' ? insets.bottom + 190
-    : navH + 32;
+      : m.tool === 'satellite' ? insets.bottom + 190
+        : navH + 32;
   const toast = useToast(toastBottom);
   useEffect(() => {
     if (!noGutTap || m.selectedParcel !== noGutTap) return;
@@ -205,9 +206,43 @@ export default function MapScreen() {
     events.measureForInsights.emit();
     m.setTool('measure');
   };
-  useEffect(() => events.checkArea.on((area) => {
+  // "Check this land" (Measure): the Land Insights page of the Gut that covers most of the drawn area,
+  // the same page as tapping that Gut. Points spread over the area tell which Gut each part is in.
+  useEffect(() => events.checkArea.on(async (area) => {
     m.setTool('none'); m.setSelectedParcel(null); setLegend(false);
-    setCheckArea(area); setPdf(true);
+    const shape = turfPolygon([[...area.pts, area.pts[0]]]);
+    const lngs = area.pts.map((p) => p[0]);
+    const lats = area.pts.map((p) => p[1]);
+    const w = Math.min(...lngs), e = Math.max(...lngs), s = Math.min(...lats), n = Math.max(...lats);
+    // A 7 × 7 grid over the area (only the points inside it), plus one point always inside the shape
+    const GRID = 7;
+    const samples: [number, number][] = [pointOnFeature(shape).geometry.coordinates as [number, number]];
+    for (let i = 0; i < GRID; i++) {
+      for (let j = 0; j < GRID; j++) {
+        const c: [number, number] = [w + ((i + 0.5) / GRID) * (e - w), s + ((j + 0.5) / GRID) * (n - s)];
+        if (booleanPointInPolygon(turfPoint(c), shape)) samples.push(c);
+      }
+    }
+    // How many points fall in each Gut (same gut number in another village = another Gut)
+    const hits = new Map<string, { count: number; at: [number, number] }>();
+    await Promise.all(samples.map(async (c) => {
+      const px = await m.project(c);
+      const f = px ? ((await m.queryAt(px, ['all_features_fill'])) ?? [])[0] : null;
+      const p = f?.properties as Record<string, unknown> | undefined;
+      if (!p?.guts) return;
+      const key = [p.districts, p.talukas, p.villages, p.guts].join('|');
+      const h = hits.get(key);
+      if (h) h.count++;
+      else hits.set(key, { count: 1, at: c });
+    }));
+    // The Gut with the most points = the biggest share of the area; looked up exactly as a tap does
+    const best = [...hits.values()].sort((a, b) => b.count - a.count)[0];
+    const bestPx = best ? await m.project(best.at) : null;
+    const parcel = best && bestPx ? await m.parcelAt(bestPx, best.at) : null;
+    if (!parcel?.gut) { toast.show('No plot found in this area'); return; }
+    m.setSelectedParcel(parcel);
+    setPdf(true);
+    if (hits.size > 1) toast.show(`This area covers ${hits.size} plots · showing Gut ${parcel.gut}`, 3000);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), []);
   // Login finished (design): "Logged in as +91 …", then the Account page when login came from the profile button
@@ -440,76 +475,76 @@ export default function MapScreen() {
       {/* Plain View, not expo-blur's BlurTargetView: on Android that wrapper stopped the compare slider's
           map copy from drawing (both sides looked the same). So the map guide blurs on iOS only (2026-12-11). */}
       <View ref={blurTarget} style={StyleSheet.absoluteFill}>
-      {/* Plain View inside: BlurTargetView clips its children to their own boxes on Android, which cut
+        {/* Plain View inside: BlurTargetView clips its children to their own boxes on Android, which cut
           off anything drawn outside them (the Premium button rising above the nav bar). A normal
           React Native View lets them draw outside, as before the blur was added. */}
-      <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <PlotMap showUserLocation={showUser} />
-      {/* The web app's page starts below the status bar, which sits on a white strip */}
-      <View pointerEvents="none" style={[s.statusStrip, { height: insets.top }]} />
-      <CompareSlider top={searchTop + 56} bottom={navH} showUserLocation={showUser} hideHint={legend || basemapOpen} />
+        <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+          <PlotMap showUserLocation={showUser} />
+          {/* The web app's page starts below the status bar, which sits on a white strip */}
+          <View pointerEvents="none" style={[s.statusStrip, { height: insets.top }]} />
+          <CompareSlider top={searchTop + 56} bottom={navH} showUserLocation={showUser} hideHint={legend || basemapOpen} />
 
-      <View style={[s.search, { top: searchTop }]}>
-        <PlacesSearch onMenu={toggleAccount} onGut={openGut}
-          onSelect={(p) => {
-            setDpSheet(false); m.goToPlace(p);
-            if (!p.isCoordinate) toast.show(`Flying to ${p.name}`);
-          }}
-          // Design: tapping the box closes the open panels (tools stay, so a measurement isn't lost)
-          onFocusBox={() => { setPdf(false); setDpSheet(false); setLegend(false); setSaved(false); }}
-          // ✕ in the search bar also removes the searched place's card (not the Download panel's purple pin)
-          onClear={() => { if (m.searchMarker && !m.searchMarker.pin) m.setSearchMarker(null); }}
-          onDropChange={setSearchDrop}
-          onToast={(msg) => toast.show(msg)} />
-      </View>
-
-      {finding && (
-        <View pointerEvents="none" style={[s.findWrap, { top: searchTop + 56 }]}>
-          <View style={s.findPill} accessibilityRole="progressbar" accessibilityLabel={finding.text}>
-            <ActivityIndicator size="small" color="#fff" />
-            <Text style={s.findText}>{finding.text}</Text>
+          <View style={[s.search, { top: searchTop }]}>
+            <PlacesSearch onMenu={toggleAccount} onGut={openGut}
+              onSelect={(p) => {
+                setDpSheet(false); m.goToPlace(p);
+                if (!p.isCoordinate) toast.show(`Flying to ${p.name}`);
+              }}
+              // Design: tapping the box closes the open panels (tools stay, so a measurement isn't lost)
+              onFocusBox={() => { setPdf(false); setDpSheet(false); setLegend(false); setSaved(false); }}
+              // ✕ in the search bar also removes the searched place's card (not the Download panel's purple pin)
+              onClear={() => { if (m.searchMarker && !m.searchMarker.pin) m.setSearchMarker(null); }}
+              onDropChange={setSearchDrop}
+              onToast={(msg) => toast.show(msg)} />
           </View>
+
+          {finding && (
+            <View pointerEvents="none" style={[s.findWrap, { top: searchTop + 56 }]}>
+              <View style={s.findPill} accessibilityRole="progressbar" accessibilityLabel={finding.text}>
+                <ActivityIndicator size="small" color="#fff" />
+                <Text style={s.findText}>{finding.text}</Text>
+              </View>
+            </View>
+          )}
+
+          <MapControls top={insets.top} bottom={insets.bottom} hideZoom={searchDrop} onChat={openChat} onToolToggle={toggleTool} onSatellite={openSatellite}
+            onLocated={() => setShowUser(true)} onBookmarks={openBookmarks} onBasemapOpen={setBasemapOpen} />
+
+          {!guide && (
+            <Pressable onPress={() => {
+              // Over the Download panel too: Download closes, the legend opens (design toggleLegend: closeAll);
+              // files still generating go on in the background
+              const next = !legend; closeAll(); setLegend(next);
+            }}
+              style={({ pressed }) => [s.legendBtn, { bottom: insets.bottom + 64 }, legend && s.legendBtnOn, pressed && { transform: [{ scale: 0.95 }] }]}>
+              <Text style={[s.legendText, legend && s.legendTextOn]}>Legend</Text>
+            </Pressable>
+          )}
+
+          <Legend visible={legend} onClose={() => setLegend(false)} bottom={insets.bottom + 99} />
+          <SatelliteTool />
+          <MeasureTool />
+          <SlopeTool />
+          <DownloadPanel />
+
+          <LandInsightsSheet visible={pdf} onClose={() => { setPdf(false); setGovOpen(false); m.setSelectedParcel(null); }} onHeight={setInsightsH}
+            onCloseKeepPlot={() => { setPdf(false); setGovOpen(false); }}
+            governsOpen={govOpen} onGovernsOpen={setGovOpen}
+            area={checkArea} onPickPlot={pickPlotForInsights} onDrawArea={drawAreaForInsights} onClearArea={() => setCheckArea(null)} />
+          {toast.node}
+
+          {/* Tapped plot: Gut, place · area, PDF and "Insights ›" above the nav bar */}
+          <PlotPeekCard visible={peekOpen} parcel={m.selectedParcel} bottom={peekBottom} onInsights={openInsights} onGoverns={openGoverns} onClose={closePeek} onHeight={setPeekH} />
+
+          {!guide && <NavBar active={activeTab} onTab={onTab} onPremium={onPremium} bottomInset={insets.bottom} />}
+
+          {/* "Map layers" (DP Layers tab); Show legend closes it and opens the Legend */}
+          <MapLayersSheet visible={dpSheet} onClose={() => setDpSheet(false)} onShowLegend={() => { setDpSheet(false); setLegend(true); }} />
+          <ChatSheet visible={chat} parcel={m.selectedParcel} onClose={() => { setChat(false); m.setSelectedParcel(null); }} />
+          {/* ☰ → Account page; Account's Saved plots row and the map's bookmark button → Saved plots page (on top of Account) */}
+          <AccountPage visible={account} savedOpen={saved} onClose={() => setAccount(false)} onOpenSaved={() => setSaved(true)} />
+          <SavedPlotsPage visible={saved} onBack={() => setSaved(false)} onSelect={selectBookmark} />
         </View>
-      )}
-
-      <MapControls top={insets.top} bottom={insets.bottom} hideZoom={searchDrop} onChat={openChat} onToolToggle={toggleTool} onSatellite={openSatellite}
-        onLocated={() => setShowUser(true)} onBookmarks={openBookmarks} onBasemapOpen={setBasemapOpen} />
-
-      {!guide && (
-        <Pressable onPress={() => {
-          // Over the Download panel too: Download closes, the legend opens (design toggleLegend: closeAll);
-          // files still generating go on in the background
-          const next = !legend; closeAll(); setLegend(next);
-        }}
-          style={({ pressed }) => [s.legendBtn, { bottom: insets.bottom + 64 }, legend && s.legendBtnOn, pressed && { transform: [{ scale: 0.95 }] }]}>
-          <Text style={[s.legendText, legend && s.legendTextOn]}>Legend</Text>
-        </Pressable>
-      )}
-
-      <Legend visible={legend} onClose={() => setLegend(false)} bottom={insets.bottom + 99} />
-      <SatelliteTool />
-      <MeasureTool />
-      <SlopeTool />
-      <DownloadPanel />
-
-      <LandInsightsSheet visible={pdf} onClose={() => { setPdf(false); setGovOpen(false); m.setSelectedParcel(null); }} onHeight={setInsightsH}
-        onCloseKeepPlot={() => { setPdf(false); setGovOpen(false); }}
-        governsOpen={govOpen} onGovernsOpen={setGovOpen}
-        area={checkArea} onPickPlot={pickPlotForInsights} onDrawArea={drawAreaForInsights} onClearArea={() => setCheckArea(null)} />
-      {toast.node}
-
-      {/* Tapped plot: Gut, place · area, PDF and "Insights ›" above the nav bar */}
-      <PlotPeekCard visible={peekOpen} parcel={m.selectedParcel} bottom={peekBottom} onInsights={openInsights} onGoverns={openGoverns} onClose={closePeek} onHeight={setPeekH} />
-
-      {!guide && <NavBar active={activeTab} onTab={onTab} onPremium={onPremium} bottomInset={insets.bottom} />}
-
-      {/* "Map layers" (DP Layers tab); Show legend closes it and opens the Legend */}
-      <MapLayersSheet visible={dpSheet} onClose={() => setDpSheet(false)} onShowLegend={() => { setDpSheet(false); setLegend(true); }} />
-      <ChatSheet visible={chat} parcel={m.selectedParcel} onClose={() => { setChat(false); m.setSelectedParcel(null); }} />
-      {/* ☰ → Account page; Account's Saved plots row and the map's bookmark button → Saved plots page (on top of Account) */}
-      <AccountPage visible={account} savedOpen={saved} onClose={() => setAccount(false)} onOpenSaved={() => setSaved(true)} />
-      <SavedPlotsPage visible={saved} onBack={() => setSaved(false)} onSelect={selectBookmark} />
-      </View>
       </View>
 
       {/* Report progress / saved / failed, just above the nav bar (above the plot card while it shows) */}

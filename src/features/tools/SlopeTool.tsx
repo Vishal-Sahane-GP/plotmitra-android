@@ -62,15 +62,27 @@ export function SlopeTool() {
     const km = turfDistance(point(a), point(b), { units: 'kilometers' });
     setDistKm(km);
     setLoading(true); setError(null); setProfile(null); setScrub(null);
+    // Analytics, as the web app (DesktopSlopeTool.jsx): elevation_profile, done or failed
+    const track = (data: object) => analytics.trackTool('elevation_profile', 'Elevation profile',
+      { distance_m: Math.round(km * 1000), ...data }, a, m.getZoom());
     try {
       const n = km * 1000 <= 3000 ? 10 : 20;
       const data = await planJson<Profile>(
         `https://plotmitra.geopulsea.com/api/api/slope-analysis/profile?lat1=${a[1]}&lng1=${a[0]}&lat2=${b[1]}&lng2=${b[0]}&points=${n}`,
       );
       setProfile(data);
+      const p = data?.points ?? [];
+      track({
+        result: 'done',
+        elevation_a: p.length ? Math.round(p[0].elevation) : null,
+        elevation_b: p.length ? Math.round(p[p.length - 1].elevation) : null,
+        min_elevation: data?.min_elevation ?? null,
+        max_elevation: data?.max_elevation ?? null,
+      });
     } catch (e) {
       const code = errorCode(e);
       setError(code === 'Server error: 401' ? 'REQUIRES_LOGIN' : code);
+      track({ result: 'failed', error: code });   // REQUIRES_PLAN / FREE_TRIAL_EXPIRED show who hit the paywall
     } finally {
       setLoading(false);
     }

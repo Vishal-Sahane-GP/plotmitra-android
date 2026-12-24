@@ -9,6 +9,7 @@ import { Sheet } from '@/components/ui';
 import { fonts } from '@/lib/fonts';
 import { useMapState } from '@/map/MapContext';
 import { events } from '@/lib/events';
+import { analytics } from '@/lib/analytics';
 
 // Look, wording and number formats: PlotMitra Prototype v2 (design/design.html, measureVals):
 // a Distance / Area switch, one large result in a unit you can change, lengths on every side,
@@ -142,7 +143,20 @@ export function MeasureTool() {
   const pickMode = (k: Mode) => { if (k === mode) return; setMode(k); setUnitIdx(null); setUnitsOpen(false); setFinished(false); };
   const undo = () => { if (canEdit) setPoints((p) => p.slice(0, -1)); };
   const clear = () => { if (canEdit) { setPoints([]); setFinished(false); } };
-  const done = () => { if (canDone) { setFinished(true); setUnitsOpen(false); } };
+  const done = () => {
+    if (!canDone) return;
+    setFinished(true); setUnitsOpen(false);
+    // Analytics, as the web app (DesktopMeasureTool.jsx): measure_done
+    analytics.trackTool('measure_done', isArea ? 'Measure area' : 'Measure distance', {
+      mode: isArea ? 'area' : 'distance',
+      value,                                         // as shown, e.g. "1.25 km" or "3.4 acre"
+      distance_m: Math.round(calc.totalKm * 1000),   // total length / perimeter
+      area_m2: isArea ? Math.round(calc.areaM2) : null,
+      points: n,
+      from_plot: !!plotRing && points === plotRing.ring,   // "Measure Gut …" instead of tapping corners
+    }, points[0], m.getZoom());
+  };
+
   // The plot's corners as an Area measurement (Undo / Clear / Done work as after tapping them)
   const applyPlot = () => {
     if (!plotRing) return;
@@ -150,7 +164,12 @@ export function MeasureTool() {
   };
   const startNew = () => { setPoints([]); setFinished(false); setUnitsOpen(false); };
   // Back to Land Insights with this shape ("Custom area · <value>")
-  const checkArea = () => events.checkArea.emit({ pts: points, label: value });
+  const checkArea = () => {
+    // Analytics, as the web app: measure_check_land
+    analytics.trackTool('measure_check_land', 'Check measured land',
+      { value, area_m2: Math.round(calc.areaM2), points: n }, points[0], m.getZoom());
+    events.checkArea.emit({ pts: points, label: value });
+  };
   const showCheck = isArea && closed;
   const copy = async () => {
     try { await Clipboard.setStringAsync(value); } catch { return; }
@@ -158,7 +177,7 @@ export function MeasureTool() {
   };
   const share = () => {
     const msg = isArea ? `Area: ${value} (perimeter ${fmtDistance(calc.totalKm)})` : `Distance: ${value}`;
-    Share.share({ message: msg }).catch(() => {});
+    Share.share({ message: msg }).catch(() => { });
   };
 
   return (

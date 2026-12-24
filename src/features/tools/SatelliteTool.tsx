@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Animated, Modal, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Modal, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
-import { ChevronLeft, ChevronRight, History, X } from 'lucide-react-native';
+import { ChevronLeft, ChevronRight, Crown, History, X } from 'lucide-react-native';
 import { SkGroup, SkLine, Skel } from '@/components/Skeleton';
-import { Gradient } from '@/components/Gradient';
 import { fonts } from '@/lib/fonts';
 import { events } from '@/lib/events';
 import { analytics } from '@/lib/analytics';
@@ -76,6 +75,9 @@ export function SatelliteTool() {
   const [timedOut, setTimedOut] = useState<string | null>(null);
   const debounce = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // Last date sent to analytics in this opening (null = history_open not sent yet), so the same date is never sent twice
+  const trackedDate = useRef<string | null>(null);
+
   // Basic/Pro skip the trial check (so buying a plan unlocks the tool at once); Free users wait for the backend
   const access: 'checking' | 'ok' | 'expired' | null =
     !open || !isLoggedIn ? null : isPlanActive(user) ? 'ok' : (checked ?? 'checking');
@@ -88,7 +90,7 @@ export function SatelliteTool() {
     if (!open) setSelected(null);
   }
 
-  useEffect(() => { loadVersions().then(setVersions).catch(() => {}); }, []);
+  useEffect(() => { loadVersions().then(setVersions).catch(() => { }); }, []);
 
   // Free users: ask the backend once per opening (5 free sessions)
   useEffect(() => {
@@ -115,13 +117,21 @@ export function SatelliteTool() {
   // Open on the latest imagery
   useEffect(() => {
     if (!open || access !== 'ok' || !versions) return;
-    apply(versions.years[versions.years.length - 1]);
+    const latest = versions.years[versions.years.length - 1];
+    apply(latest);
+    // Analytics, as the web app (SatelliteTool.jsx): history_open, once per opening
+    if (trackedDate.current == null && latest) {
+      trackedDate.current = latest;
+      analytics.trackTool('history_open', 'Satellite history',
+        { latest_year: latest, years_available: versions.years.length }, m.getCenter(), m.getZoom());
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, access, versions]);
 
   // On close: cancel a pending date change and take the old imagery off the map
   useEffect(() => {
     if (open) return;
+    trackedDate.current = null;
     if (debounce.current) clearTimeout(debounce.current);
     m.setWaybackRelease(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -137,7 +147,14 @@ export function SatelliteTool() {
   const change = (date: string) => {
     setSelected(date);
     if (debounce.current) clearTimeout(debounce.current);
-    debounce.current = setTimeout(() => apply(date), DEBOUNCE_MS);
+    debounce.current = setTimeout(() => {
+      apply(date);
+      // Analytics, as the web app: history_year, not sent again for the date already recorded
+      if (trackedDate.current !== date) {
+        trackedDate.current = date;
+        analytics.trackTool('history_year', `History ${date}`, { year: date }, m.getCenter(), m.getZoom());
+      }
+    }, DEBOUNCE_MS);
   };
 
   const close = () => m.setTool('none');
@@ -148,9 +165,9 @@ export function SatelliteTool() {
     return (
       <Modal transparent animationType="fade" visible onRequestClose={close}>
         <Pressable style={s.backdrop} onPress={close}>
-          {/* Logged out: the design's plain white card (PlotMitra Prototype v2); Free Trial Ended keeps the web look */}
-          <Pressable style={[s.gate, !isLoggedIn && s.gatePlain]} onPress={() => {}}>
-            <View style={[s.gateBar, !isLoggedIn && { backgroundColor: GATE_BLUE }]}>{isLoggedIn && <Gradient3 />}</View>
+          {/* Plain white card with a blue strip: Login Required (design) and Free Trial Ended (web app's blue card) */}
+          <Pressable style={[s.gate, s.gatePlain]} onPress={() => { }}>
+            <View style={[s.gateBar, { backgroundColor: GATE_BLUE }]} />
             <View style={s.gateBody}>
               {!isLoggedIn ? (
                 <>
@@ -172,22 +189,25 @@ export function SatelliteTool() {
                 </>
               ) : (
                 <>
-                  <Wiggle><View style={s.crownBox}><Text style={{ fontSize: 30 }}>👑</Text></View></Wiggle>
-                  <View style={{ alignItems: 'center' }}>
-                    <Text style={s.gateTitle}>Free Trial Ended</Text>
-                    <Text style={s.gateText}>You&apos;ve used your 5 free sessions. Upgrade to continue.</Text>
+                  {/* Web app's blue "Free Trial Ended" card (plotmitrafront SatelliteTool.jsx): same look as Login Required */}
+                  <View style={[s.gateIcon, s.gateIconBlue]}>
+                    <Crown size={24} color={GATE_BLUE} strokeWidth={2} />
                   </View>
-                  <View style={{ alignSelf: 'stretch', paddingHorizontal: 12, alignItems: 'center', gap: 8 }}>
-                    <Pressable style={[s.gateBtn, { alignSelf: 'stretch' }]} onPress={() => {
+                  <View style={{ alignItems: 'center' }}>
+                    <Text style={[s.gateTitle, s.gateTitlePlain]}>Free Trial Ended</Text>
+                    <Text style={[s.gateText, s.gateTextPlain]}>You&apos;ve used your 5 free sessions. Upgrade to continue.</Text>
+                  </View>
+                  <View style={{ alignSelf: 'stretch', alignItems: 'center', gap: 8 }}>
+                    <Pressable style={({ pressed }) => [s.gateBtn, s.gateBtnSolid, { alignSelf: 'stretch' }, pressed && { opacity: 0.9 }]} onPress={() => {
                       // Analytics, as the web app (dp.jsx): locked_tap "Satellite history"
                       analytics.trackEvent('locked_tap', 'interaction', 'Satellite history', { feature: 'satellite_history' });
                       events.openPayment.emit('basic');
                     }}>
-                      <Gradient from="#f59e0b" to="#d97706" /><Text style={s.gateBtnText}>Upgrade Plan 👑</Text>
+                      <Text style={s.gateBtnText}>Upgrade Plan</Text>
                     </Pressable>
-                    <Text style={s.gateNote}>Basic & Pro plans available</Text>
+                    <Text style={[s.gateNote, s.gateTextPlain]}>Basic & Pro plans available</Text>
+                    <Pressable onPress={close} style={{ alignSelf: 'stretch', paddingVertical: 8 }}><Text style={[s.closeText, s.closeTextPlain]}>Close</Text></Pressable>
                   </View>
-                  <Pressable onPress={close} style={{ alignSelf: 'stretch', paddingVertical: 8 }}><Text style={s.closeText}>Close</Text></Pressable>
                 </>
               )}
             </View>
@@ -312,31 +332,6 @@ function CloseButton({ onPress }: { onPress: () => void }) {
     <Pressable onPress={onPress} hitSlop={8} accessibilityLabel="Close" style={({ pressed }) => [s.close, pressed && { backgroundColor: '#e6e9ee' }]}>
       <X size={14} color="#4a5260" strokeWidth={2.6} />
     </Pressable>
-  );
-}
-
-/** Purple → pink → amber strip (web: linear-gradient(90deg, #a855f7, #ec4899, #f59e0b)) */
-function Gradient3() {
-  return (
-    <View style={{ flex: 1, flexDirection: 'row' }}>
-      <View style={{ flex: 1, overflow: 'hidden' }}><Gradient from="#a855f7" to="#ec4899" horizontal /></View>
-      <View style={{ flex: 1, overflow: 'hidden' }}><Gradient from="#ec4899" to="#f59e0b" horizontal /></View>
-    </View>
-  );
-}
-
-/** Crown box rocking -8° ↔ 8° every 2.5s */
-function Wiggle({ children }: { children: ReactNode }) {
-  const [v] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    const loop = Animated.loop(Animated.sequence([Animated.timing(v, { toValue: 1, duration: 500, useNativeDriver: true }), Animated.delay(2000)]));
-    loop.start();
-    return () => loop.stop();
-  }, [v]);
-  return (
-    <Animated.View style={{ transform: [{ rotate: v.interpolate({ inputRange: [0, 0.25, 0.5, 0.75, 1], outputRange: ['-8deg', '8deg', '-8deg', '8deg', '0deg'] }) }] }}>
-      {children}
-    </Animated.View>
   );
 }
 

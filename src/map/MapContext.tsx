@@ -40,10 +40,10 @@ export type ToolOverlay = {
 export type LayoutShape = {
   name: string;
   geometry:
-    | { type: 'Polygon'; coordinates: number[][][] }
-    | { type: 'MultiPolygon'; coordinates: number[][][][] }
-    // The server sends only the layout's point: a green dot with the name above it
-    | { type: 'Point'; coordinates: number[] };
+  | { type: 'Polygon'; coordinates: number[][][] }
+  | { type: 'MultiPolygon'; coordinates: number[][][][] }
+  // The server sends only the layout's point: a green dot with the name above it
+  | { type: 'Point'; coordinates: number[] };
 };
 
 /** `pin`: a plain teardrop pin without the label card (Download panel's selected plot) */
@@ -294,25 +294,14 @@ export function MapProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Zoom event 500ms after the camera stops, only when the zoom actually changed (web: zoomend)
-  const zoomTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const trackedZoom = useRef(10);
-
   const setCamera = useCallback((z: number, c: [number, number]) => {
     zoomRef.current = z;
     centerRef.current = c;
     setLiveZoom(Math.round(z * 10) / 10);   // same value → no re-render
     setAtPlotZoom(z >= PLOT_ZOOM);
     setAtDpZoom(z >= DP_ZOOM);
-    if (zoomTimer.current) clearTimeout(zoomTimer.current);
-    zoomTimer.current = setTimeout(() => {
-      const zoom = zoomRef.current;
-      if (Math.abs(zoom - trackedZoom.current) < 0.01) return;
-      trackedZoom.current = zoom;
-      const [lng, lat] = centerRef.current;
-      analytics.trackEvent('zoom', 'navigation', `Zoom Level ${Math.round(zoom)}`, { zoom_level: zoom }, { lat, lng, zoom });
-    }, 500);
   }, []);
+
   const getZoom = useCallback(() => zoomRef.current, []);
   const getCenter = useCallback(() => centerRef.current, []);
 
@@ -363,7 +352,6 @@ export function MapProvider({ children }: { children: ReactNode }) {
     if (!restoredCamera) return;
     zoomRef.current = restoredCamera.zoom;
     centerRef.current = restoredCamera.center;
-    trackedZoom.current = restoredCamera.zoom;   // no "zoom" analytics event for the restore itself
   }, [restoredCamera]);
 
   // The one-time Maharashtra Authorities reset above is done (from now on a saved "on" is the user's choice).
@@ -388,10 +376,11 @@ export function MapProvider({ children }: { children: ReactNode }) {
     setDpVisible_(on);
     trackLayer('Land Use Zones', 'plu1', on);
   }, []);
+
   const setBasemap = useCallback((b: Basemap) => {
     setBasemap_(b);
-    analytics.trackEvent('basemap_change', 'interaction', `Switched to ${b}`, { basemap: b });
   }, []);
+
   const setOverlays = useCallback((on: boolean) => {
     setVisibility((v) => ({ ...v, ...Object.fromEntries(OVERLAY_KEYS.map((k) => [k, on])) }));
   }, []);
@@ -477,9 +466,9 @@ export function MapProvider({ children }: { children: ReactNode }) {
       .find((r) => str(r.authorityname) && str(r.authoritytype)?.toLowerCase() !== 'restrict');
     const authority: Parcel['authority'] = ap
       ? {
-          name: str(ap.name), category: str(ap.category), district: str(ap.district),
-          fullName: str(ap.name) && str(ap.category) ? `${str(ap.name)} ${str(ap.category)}` : null,
-        }
+        name: str(ap.name), category: str(ap.category), district: str(ap.district),
+        fullName: str(ap.name) && str(ap.category) ? `${str(ap.name)} ${str(ap.category)}` : null,
+      }
       : rp
         ? { name: str(rp.authorityname), fullName: str(rp.authoritytype), category: null, district: str(rp.district) }
         : null;

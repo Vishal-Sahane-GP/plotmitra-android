@@ -15,6 +15,8 @@ const NEW_SESSION_AFTER_MS = 30 * 60_000;
 // only while logged in and the app is open (user's choice, 2026-12-23)
 const RETRY_MS = [15_000, 30_000, 60_000];
 const RETRY_EVERY_MS = 120_000;
+// A request with no answer by then is given up, so a visit that hangs is tried again
+const REQUEST_TIMEOUT_MS = 15_000;
 
 type Location = { lat: number; lng: number; zoom: number | null };
 
@@ -33,6 +35,8 @@ function userAgent() {
  * token lacks user_id, and retrying every event would hammer /auth/refresh.
  */
 async function post(path: string, body: object): Promise<any | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     const token = await getValidAccessToken();
     if (!token) return null;
@@ -40,10 +44,13 @@ async function post(path: string, body: object): Promise<any | null> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(body),
+      signal: controller.signal,
     });
     return res.ok ? await res.json().catch(() => ({})) : null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -165,6 +172,14 @@ class AnalyticsService {
       },
       c && c.lat != null && c.lng != null ? { lat: c.lat, lng: c.lng, zoom } : null,
     );
+  }
+
+  /**
+   * A map tool event, as the web app (analytics.js trackTool): category "tool", at `at` ([lng, lat])
+   * and the map's zoom. measure_done, measure_check_land, elevation_profile, history_open, history_year, compare_open.
+   */
+  trackTool(eventType: string, eventName: string, eventData: object | null, at: [number, number], zoom: number | null) {
+    this.trackEvent(eventType, 'tool', eventName, eventData, { lat: at[1], lng: at[0], zoom });
   }
 
   private sendHeartbeat() {

@@ -5,6 +5,7 @@ import type { CameraRef } from '@maplibre/maplibre-react-native';
 import { useMapState } from '@/map/MapContext';
 import { PlotMap } from '@/map/PlotMap';
 import { fonts } from '@/lib/fonts';
+import { analytics } from '@/lib/analytics';
 
 /**
  * Before/after slider, same as the web (Mobilecompareslider.jsx): above the line the map without the
@@ -53,6 +54,14 @@ export function CompareSlider({ top, bottom, showUserLocation, hideHint }: {
     const t = setTimeout(() => setHint(false), 4000);
     return () => clearTimeout(t);
   }, [hint]);
+
+  // Analytics, as the web app (Compareslider.jsx): compare_open, once each time compare is opened
+  useEffect(() => {
+    if (!open) return;
+    analytics.trackTool('compare_open', 'Compare DP layer',
+      { dp_visible: m.dpVisible, rp_visible: m.visibility.rp }, m.getCenter(), m.getZoom());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
 
   // While shown, the copy follows the main map on every camera frame
   useEffect(() => {
