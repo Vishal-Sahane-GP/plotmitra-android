@@ -259,13 +259,17 @@ export function DownloadPanel() {
                         <View style={s.status}><Check size={14} color={GREEN} strokeWidth={3} /><Text style={[s.statusText, { color: GREEN }]}>Saved</Text></View>
                       )}
                       {fj?.status === 'fail' && (
-                        // design: one red line "Failed · Retry" (a plan lock: Upgrade instead)
+                        // design: one red line "Failed · Retry" (a plan lock: Upgrade instead; free trial used up:
+                        // "Trial ended · Upgrade"; today's PDF limit: "Daily limit reached", nothing to retry today)
                         <Pressable onPress={() => {
                           // Analytics (web: locked_tap download_<file>); only a file's own lock, not the panel's Upgrade
                           if (fj.locked) { if (active) analytics.trackPlot('locked_tap', active.plot, { feature: `download_${f.kind}` }); upgrade(); }
-                          else downloadJob.retry(f.kind);
-                        }} hitSlop={8} accessibilityRole="button">
-                          <Text style={[s.statusText, { color: PRO_RED }]}>{fj.locked ? 'Failed · Upgrade' : 'Failed · Retry'}</Text>
+                          else if (fj.reason !== 'daily') downloadJob.retry(f.kind);
+                        }} disabled={fj.reason === 'daily'} hitSlop={8} accessibilityRole="button">
+                          <Text style={[s.statusText, { color: PRO_RED }]}>
+                            {fj.reason === 'trial' ? 'Trial ended · Upgrade' : fj.reason === 'daily' ? 'Daily limit reached'
+                              : fj.locked ? 'Failed · Upgrade' : 'Failed · Retry'}
+                          </Text>
                         </Pressable>
                       )}
                     </Pressable>

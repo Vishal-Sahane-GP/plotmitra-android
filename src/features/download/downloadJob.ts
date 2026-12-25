@@ -18,8 +18,14 @@ export type FileJob =
   | { status: 'run' }
   /** saved: the copy in the user's folder (null when only the app's copy exists) */
   | { status: 'done'; name: string; cache: File; saved: File | null }
-  /** locked: the server answered REQUIRES_PLAN / FREE_TRIAL_EXPIRED for this file */
-  | { status: 'fail'; locked: boolean };
+  /** locked: the server answered REQUIRES_PLAN / FREE_TRIAL_EXPIRED for this file; reason: why it failed, for its
+   *  message (trial: the 5 free tries are used up; plan: needs a plan; daily: today's 20 PDFs; other: anything else) */
+  | { status: 'fail'; locked: boolean; reason: FailReason };
+
+export type FailReason = 'trial' | 'plan' | 'daily' | 'other';
+/** The backend's answer as a reason: 402 trial expired, 402/403 plan, 429 today's PDF limit (exports/views.py) */
+const failReason = (code: string): FailReason =>
+  code === 'FREE_TRIAL_EXPIRED' ? 'trial' : code === 'REQUIRES_PLAN' ? 'plan' : code === 'Server error: 429' ? 'daily' : 'other';
 
 export type DownloadState =
   | { status: 'idle' }
@@ -47,7 +53,8 @@ async function run(gen: number, plot: DlPlot, kind: FileKind) {
     // Analytics only, as the web app (runFile): which file, for which plot, and whether it downloaded
     if (gen === generation) analytics.trackPlot('file_download', plot, { file: kind, result: 'done' });
   } catch (e) {
-    setFile(gen, kind, { status: 'fail', locked: isLockError(errorCode(e)) });
+    const code = errorCode(e);
+    setFile(gen, kind, { status: 'fail', locked: isLockError(code), reason: failReason(code) });
     if (gen === generation) analytics.trackPlot('file_download', plot, { file: kind, result: 'failed' });
   }
   if (gen === generation && isFinished() && doneCount() > 0) notifySuccess();
@@ -83,11 +90,16 @@ export const downloadJob = {
 
 export const useDownloadJob = () => useSyncExternalStore(downloadJob.subscribe, downloadJob.get);
 
-/** "Saved to Download/PlotMitra" · "2 saved · 1 failed" · "Files ready" (kept in the app only) */
+/** "Saved to Download/PlotMitra" · "2 saved · 1 failed" · "Files ready" (kept in the app only).
+ *  A file refused because the free trial is used up or today's PDF limit is reached says so instead. */
 export function finishedText(s: Extract<DownloadState, { status: 'active' }>) {
   const jobs = Object.values(s.files);
   const done = jobs.filter((f) => f?.status === 'done').length;
-  const failed = jobs.filter((f) => f?.status === 'fail').length;
+  const fails = jobs.filter((f): f is Extract<FileJob, { status: 'fail' }> => f?.status === 'fail');
+  const saved = done ? `${done} saved · ` : '';
+  if (fails.some((f) => f.reason === 'trial')) return `${saved}Free trial ended · Upgrade to Basic for unlimited downloads`;
+  if (fails.some((f) => f.reason === 'daily')) return `${saved}Today's limit of 20 PDFs reached · Try again tomorrow`;
+  const failed = fails.length;
   if (failed) return `${done} saved · ${failed} failed`;
   return s.savedIn ? `Saved to ${s.savedIn}` : 'Files ready';
 }

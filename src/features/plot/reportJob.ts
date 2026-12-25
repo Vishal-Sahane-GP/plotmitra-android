@@ -86,7 +86,8 @@ async function start(plot: ReportPlot, allowed: boolean) {
   } catch (e) {
     if (current !== ctrl) return; // cancelled
     const code = errorCode(e);
-    const shown = isLockError(code) ? code : 'DOWNLOAD_FAILED';
+    // Plan answers as they are; the backend's 429 (today's 20 PDFs used, exports/views.py) as DAILY_LIMIT; else a failure
+    const shown = isLockError(code) ? code : code === 'Server error: 429' ? 'DAILY_LIMIT' : 'DOWNLOAD_FAILED';
     set({ status: 'error', label: plot.label, code: shown, plot });
     trackReport(plot, { result: 'failed', code: shown });
   } finally {

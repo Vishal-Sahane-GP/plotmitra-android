@@ -34,7 +34,7 @@ export const BASIC_EXTRA = [
 ];
 export const PRO_EXTRA = [
   'What can I build here? (coming soon)', 'Unlimited restrictions and advantages check (TOD, road frontage)', 'Restriction map layers',
-  'Nearby sanctioned layouts', 'NOC trigger layers', 'Infrastructure layers', 'Land Assistant chat', 'Priority support',
+  'Nearby sanctioned layouts', 'NOC trigger layers', 'Infrastructure layers', 'Priority support',
 ];
 export const BASIC_PLAN_FEATURES = [...FREE_FEATURES, ...BASIC_EXTRA];
 const PRO_FEATURES = [...BASIC_PLAN_FEATURES, ...PRO_EXTRA];

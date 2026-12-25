@@ -24,6 +24,7 @@ const ERROR_TEXT: Record<string, string> = {
   DOWNLOAD_FAILED: "Couldn't generate the report",
   REQUIRES_PLAN: 'Reports need the Pro plan',
   FREE_TRIAL_EXPIRED: 'Your free trial has ended',
+  DAILY_LIMIT: "Today's limit of 20 PDFs reached",
 };
 
 /** Brand blue of the design's report cards (PlotMitra Prototype v2) */
@@ -177,6 +178,8 @@ function Failed({ job }: { job: Extract<ReportState, { status: 'error' }> }) {
   const locked = isLockError(job.code);
   // Free trial used up: Basic removes the limit on reports, so the plans open on Basic (user's choice, 2026-12-24)
   const trialEnded = job.code === 'FREE_TRIAL_EXPIRED';
+  // Today's PDF limit: a retry would be refused again until tomorrow, so the button only closes the card
+  const dailyLimit = job.code === 'DAILY_LIMIT';
   return (
     <>
       <View style={s.row}>
@@ -196,6 +199,7 @@ function Failed({ job }: { job: Extract<ReportState, { status: 'error' }> }) {
         {locked
           ? <TextButton label={trialEnded ? 'Upgrade to Basic' : 'Upgrade to Pro'} strong red
             onPress={() => { reportJob.dismiss(); events.openPayment.emit(trialEnded ? 'basic' : undefined); }} />
+          : dailyLimit ? <TextButton label="Try again tomorrow" strong red onPress={reportJob.dismiss} />
           : <TextButton label="Retry" strong red onPress={reportJob.retry} />}
       </View>
     </>
