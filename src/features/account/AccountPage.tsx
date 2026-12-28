@@ -15,8 +15,8 @@ import { ProfileCard } from './ProfileCard';
 
 const PLAN_DESCRIPTIONS: Record<string, string> = {
   Free: 'Map, DP overlay and plot boundaries. Upgrade for owners, history and reports.',
-  Basic: 'Owners, slope tool, 10 years of imagery and reports. Pro adds restriction & NOC layers.',
-  Pro: 'Everything unlocked — reports, restriction & NOC layers, priority support.',
+  Basic: 'Owners, slope tool, 10 years of imagery and reports. Pro adds restriction layers.',
+  Pro: 'Everything unlocked — reports, restriction layers, priority support.',
 };
 
 export function AccountPage({ visible, onClose, onOpenSaved, savedOpen }: {
